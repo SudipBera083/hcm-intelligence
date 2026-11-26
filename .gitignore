@@ -1,0 +1,29 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyc
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+
+# Local databases & logs
+*.sqlite3
+*.db
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Raw local screenshot source folder (curated screenshots live in screenshots/)
+sample img/
