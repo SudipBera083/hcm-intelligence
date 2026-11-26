@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from apps.employees.models import Assignment, Employee
 
-from .models import DataSource
+from .models import AuditLog, DataSource
 
 
 @dataclass
@@ -49,6 +49,7 @@ class SyncCounts:
     updated: int = 0
     unchanged: int = 0
     failed: int = 0
+    assignments_skipped: int = 0
 
 
 class BaseConnector:
@@ -72,24 +73,20 @@ class MockHRISConnector(BaseConnector):
 
     def extract_records(self, data_source: DataSource) -> ExtractionResult:
         cfg = data_source.config_json or {}
-        raw_employees = cfg.get("mock_employees")
-        if not raw_employees:
+        raw_employees = cfg.get("mock_employees") or []
+        raw_assignments = cfg.get("mock_assignments") or []
+        if not raw_employees and not raw_assignments:
             return ExtractionResult(success=True, mode="no-op")
+
+        def _parse_date(val: Any) -> date | None:
+            if isinstance(val, date):
+                return val
+            if isinstance(val, str) and val.strip():
+                return date.fromisoformat(val.strip())
+            return None
 
         normalized: list[dict[str, Any]] = []
         for idx, rec in enumerate(raw_employees, start=1):
-            hire_date = rec.get("hire_date")
-            if isinstance(hire_date, str) and hire_date:
-                hire_date = date.fromisoformat(hire_date)
-            else:
-                hire_date = None
-
-            effective_date = rec.get("effective_date")
-            if isinstance(effective_date, str) and effective_date:
-                effective_date = date.fromisoformat(effective_date)
-            else:
-                effective_date = None
-
             salary_raw = rec.get("salary_amount")
             salary_amount = (
                 Decimal(str(salary_raw)) if salary_raw not in (None, "") else None
@@ -115,18 +112,45 @@ class MockHRISConnector(BaseConnector):
                     "employment_status": str(
                         rec.get("employment_status", "ACTIVE")
                     ),
-                    "hire_date": hire_date,
-                    "effective_date": effective_date,
+                    "hire_date": _parse_date(rec.get("hire_date")),
+                    "effective_date": _parse_date(rec.get("effective_date")),
                     "department": str(rec.get("department", "")),
                     "salary_amount": salary_amount,
                     "salary_currency": str(rec.get("salary_currency", "USD")),
                 }
             )
 
+        normalized_assignments: list[dict[str, Any]] = []
+        for idx, asg in enumerate(raw_assignments, start=1):
+            normalized_assignments.append(
+                {
+                    "external_assignment_id": str(
+                        asg.get("external_assignment_id") or f"MOCK-ASG-{idx}"
+                    ),
+                    "employee_external_id": str(asg.get("employee_external_id", "")),
+                    "assignment_number": str(
+                        asg.get("assignment_number") or f"ASG-MOCK-{idx}"
+                    ),
+                    "assignment_status": str(asg.get("assignment_status", "ACTIVE")),
+                    "job_title": str(asg.get("job_title", "")),
+                    "department": str(asg.get("department", "")),
+                    "legal_employer": str(asg.get("legal_employer", "")),
+                    "location": str(asg.get("location", "")),
+                    "manager_employee_number": str(
+                        asg.get("manager_employee_number", "")
+                    ),
+                    "effective_start_date": _parse_date(
+                        asg.get("effective_start_date")
+                    ),
+                    "effective_end_date": _parse_date(asg.get("effective_end_date")),
+                    "is_primary": bool(asg.get("is_primary", True)),
+                }
+            )
+
         return ExtractionResult(
             success=True,
             employees=normalized,
-            assignments=[],
+            assignments=normalized_assignments,
             pages_fetched=1,
             mode="mock_hris",
         )
@@ -576,9 +600,29 @@ def ingest_extracted_records(
 
         emp_by_ext[ext_id] = emp
 
+    missing_emp_ext_ids = {
+        asg_item["employee_external_id"]
+        for asg_item in extraction.assignments
+        if asg_item.get("employee_external_id")
+        and asg_item["employee_external_id"] not in emp_by_ext
+    }
+    if missing_emp_ext_ids:
+        # Tenant- and data-source-scoped fallback lookup for standalone assignment batches
+        for existing_emp in Employee.objects.filter(
+            organization=organization,
+            data_source=data_source,
+            external_record_id__in=missing_emp_ext_ids,
+        ):
+            emp_by_ext[existing_emp.external_record_id] = existing_emp
+
+    skipped_assignment_refs: list[str] = []
     for asg_item in extraction.assignments:
         emp = emp_by_ext.get(asg_item["employee_external_id"])
         if not emp:
+            counts.assignments_skipped += 1
+            skipped_assignment_refs.append(
+                str(asg_item.get("employee_external_id") or asg_item.get("external_assignment_id"))
+            )
             continue
         Assignment.objects.update_or_create(
             organization=organization,
@@ -592,9 +636,22 @@ def ingest_extracted_records(
                 "department": asg_item["department"],
                 "legal_employer": asg_item.get("legal_employer", ""),
                 "location": asg_item["location"],
+                "manager_employee_number": asg_item.get("manager_employee_number", ""),
                 "effective_start_date": asg_item["effective_start_date"],
                 "effective_end_date": asg_item.get("effective_end_date"),
                 "is_primary": asg_item["is_primary"],
+            },
+        )
+
+    if skipped_assignment_refs:
+        AuditLog.objects.create(
+            organization=organization,
+            action="ASSIGNMENT_INGESTION_SKIPPED",
+            resource_type="DataSource",
+            resource_id=str(data_source.id),
+            details_json={
+                "skipped_count": counts.assignments_skipped,
+                "missing_employee_external_ids": skipped_assignment_refs[:20],
             },
         )
 

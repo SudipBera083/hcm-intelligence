@@ -211,7 +211,9 @@ def _run_sync_for_source(organization_id: str, data_source_id: str) -> dict[str,
     duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
 
     sync_counts = None
-    if result.success and extraction and extraction.success and extraction.employees:
+    if result.success and extraction and extraction.success and (
+        extraction.employees or extraction.assignments
+    ):
         sync_counts = ingest_extracted_records(org, data_source, extraction)
 
     emp_count = Employee.objects.filter(organization=org, data_source=data_source).count()
