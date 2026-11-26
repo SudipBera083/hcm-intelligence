@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from apps.accounts.mixins import OrganizationScopedMixin
 from apps.employees.models import Employee
 
-from .connectors import get_connector
+from .connectors import get_connector, ingest_extracted_records
 from .models import AuditLog, DataSource, IntegrationExecution
 from .serializers import (
     AuditLogSerializer,
@@ -84,14 +84,19 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
         connector = get_connector(data_source.source_type)
         result = connector.test_connection(data_source)
+        extraction = connector.extract_records(data_source) if result.success else None
         completed_at = timezone.now()
         duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
+
+        ingested_count = 0
+        if result.success and extraction and extraction.success and extraction.employees:
+            ingested_count, _ = ingest_extracted_records(org, data_source, extraction)
 
         emp_count = Employee.objects.filter(
             organization=org, data_source=data_source
         ).count()
 
-        if result.success:
+        if result.success and (extraction is None or extraction.success):
             exec_status = IntegrationExecution.Status.SUCCESS
             data_source.connection_status = DataSource.ConnectionStatus.CONNECTED
             data_source.last_synced_at = completed_at
@@ -101,6 +106,12 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             data_source.connection_status = result.status
             data_source.save(update_fields=["connection_status", "updated_at"])
 
+        err_msg = ""
+        if not result.success:
+            err_msg = result.message
+        elif extraction and not extraction.success:
+            err_msg = extraction.error_message
+
         execution = IntegrationExecution.objects.create(
             organization=org,
             data_source=data_source,
@@ -108,10 +119,13 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=duration_ms,
-            records_processed=emp_count if result.success else 0,
+            records_processed=(ingested_count or emp_count) if exec_status == IntegrationExecution.Status.SUCCESS else 0,
             records_failed=0,
-            error_message="" if result.success else result.message,
-            metadata_json={"mode": result.details.get("mode", "connector")},
+            error_message=err_msg,
+            metadata_json={
+                "mode": result.details.get("mode", "connector"),
+                "pages_fetched": extraction.pages_fetched if extraction else 0,
+            },
         )
 
         AuditLog.objects.create(
