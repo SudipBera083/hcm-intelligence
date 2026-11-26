@@ -375,27 +375,50 @@ class CeleryRedisBrokerIntegrationTests(TestCase):
         )
 
     def test_real_redis_broker_dispatch(self):
+        from django.conf import settings
+
+        broker_url = getattr(settings, "CELERY_BROKER_URL", "") or "redis://localhost:6379/0"
         try:
-            client = redis.Redis(
-                host="localhost", port=6379, db=0, socket_connect_timeout=0.5
+            client = redis.Redis.from_url(
+                broker_url, socket_connect_timeout=0.5, socket_timeout=0.5
             )
             client.ping()
         except Exception:
             self.skipTest("Redis not available")
 
-        with override_settings(
-            CELERY_TASK_ALWAYS_EAGER=False,
-            CELERY_BROKER_URL="redis://localhost:6379/0",
-            CELERY_RESULT_BACKEND="redis://localhost:6379/0",
-        ):
-            task_run, created = dispatch_background_task(
-                task_sync_data_source,
-                self.org,
-                task_name="sync_data_source",
-                idempotency_key="redis-live:sync",
-                data_source_id=str(self.ds.id),
-            )
+        self.assertIn(task_sync_data_source.name, task_sync_data_source.app.tasks)
+        queue_name = task_sync_data_source.app.conf.task_default_queue or "celery"
+        task_run = None
+        try:
+            with override_settings(CELERY_TASK_ALWAYS_EAGER=False):
+                task_run, created = dispatch_background_task(
+                    task_sync_data_source,
+                    self.org,
+                    task_name="sync_data_source",
+                    idempotency_key="redis-live:sync",
+                    data_source_id=str(self.ds.id),
+                )
 
-        self.assertTrue(created)
-        self.assertEqual(task_run.status, BackgroundTaskRun.Status.PENDING)
-        self.assertTrue(bool(task_run.celery_task_id))
+            self.assertTrue(created)
+            self.assertEqual(
+                task_run.status,
+                BackgroundTaskRun.Status.PENDING,
+                msg=f"Expected PENDING, got {task_run.status}: {task_run.error_message}",
+            )
+            self.assertTrue(bool(task_run.celery_task_id))
+            matching_messages = [
+                raw_msg
+                for raw_msg in client.lrange(queue_name, 0, -1)
+                if task_run.celery_task_id.encode() in raw_msg
+            ]
+            self.assertEqual(
+                len(matching_messages),
+                1,
+                msg=f"Expected 1 queued message for {task_run.celery_task_id} in '{queue_name}'",
+            )
+        finally:
+            if task_run and task_run.celery_task_id:
+                for raw_msg in client.lrange(queue_name, 0, -1):
+                    if task_run.celery_task_id.encode() in raw_msg:
+                        client.lrem(queue_name, 1, raw_msg)
+                        break
