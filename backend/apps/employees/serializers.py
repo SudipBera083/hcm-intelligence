@@ -15,6 +15,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "assignment_status",
             "job_title",
             "department",
+            "legal_employer",
             "location",
             "manager_employee_number",
             "effective_start_date",

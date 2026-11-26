@@ -42,6 +42,15 @@ class ExtractionResult:
     mode: str = "connector"
 
 
+@dataclass
+class SyncCounts:
+    extracted: int = 0
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    failed: int = 0
+
+
 class BaseConnector:
     def test_connection(self, data_source: DataSource) -> ConnectionTestResult:
         raise NotImplementedError
@@ -135,10 +144,24 @@ def _build_mock_oracle_pages() -> list[dict[str, Any]]:
                             "AssignmentStatus": "ACTIVE",
                             "JobTitle": "Staff Integration Engineer",
                             "DepartmentName": "Platform Engineering",
+                            "LegalEntityName": "Acme US Inc.",
                             "LocationName": "Austin, TX",
                             "EffectiveStartDate": "2022-04-11",
+                            "EffectiveEndDate": "4712-12-31",
                             "PrimaryFlag": True,
-                        }
+                        },
+                        {
+                            "AssignmentId": "ORA-ASG-3001-2",
+                            "AssignmentNumber": "E3001-2",
+                            "AssignmentStatus": "ACTIVE",
+                            "JobTitle": "Security Guild Lead",
+                            "DepartmentName": "Security",
+                            "LegalEntityName": "Acme US Inc.",
+                            "LocationName": "Austin, TX",
+                            "EffectiveStartDate": "2024-01-01",
+                            "EffectiveEndDate": None,
+                            "PrimaryFlag": False,
+                        },
                     ],
                 }
             ],
@@ -169,8 +192,10 @@ def _build_mock_oracle_pages() -> list[dict[str, Any]]:
                             "AssignmentStatus": "ACTIVE",
                             "JobTitle": "HR Data Architect",
                             "DepartmentName": "People Analytics",
+                            "LegalEntityName": "Acme US Inc.",
                             "LocationName": "Remote",
                             "EffectiveStartDate": "2023-09-01",
+                            "EffectiveEndDate": None,
                             "PrimaryFlag": True,
                         }
                     ],
@@ -322,8 +347,10 @@ class OracleFusionHCMConnector(BaseConnector):
                         "assignment_status": str(asg.get("AssignmentStatus") or ""),
                         "job_title": str(asg.get("JobTitle") or ""),
                         "department": str(asg.get("DepartmentName") or ""),
+                        "legal_employer": str(asg.get("LegalEntityName") or asg.get("LegalEmployer") or ""),
                         "location": str(asg.get("LocationName") or ""),
                         "effective_start_date": _parse_iso_date(asg.get("EffectiveStartDate")),
+                        "effective_end_date": _parse_iso_date(asg.get("EffectiveEndDate")),
                         "is_primary": bool(asg.get("PrimaryFlag", True)),
                     }
                 )
@@ -432,35 +459,61 @@ class OracleFusionHCMConnector(BaseConnector):
 @transaction.atomic
 def ingest_extracted_records(
     organization, data_source: DataSource, extraction: ExtractionResult
-) -> tuple[int, int]:
-    """Upsert extracted Employee and Assignment payloads into the organization's DB."""
+) -> SyncCounts:
+    """
+    Idempotently upsert extracted Employee and Assignment payloads.
+
+    Detects created, updated, and unchanged employee records without creating
+    duplicates or automatically terminating/deleting employees absent from a batch.
+    """
     now = timezone.now()
     emp_by_ext: dict[str, Employee] = {}
-    processed = 0
+    counts = SyncCounts(extracted=len(extraction.employees))
+
+    compare_fields = (
+        "employee_number",
+        "first_name",
+        "last_name",
+        "full_name",
+        "email",
+        "employment_status",
+        "hire_date",
+        "effective_date",
+        "department",
+        "salary_amount",
+        "salary_currency",
+    )
 
     for item in extraction.employees:
         ext_id = item["external_record_id"]
-        emp, _ = Employee.objects.update_or_create(
+        existing = Employee.objects.filter(
             organization=organization,
             data_source=data_source,
             external_record_id=ext_id,
-            defaults={
-                "employee_number": item["employee_number"],
-                "first_name": item["first_name"],
-                "last_name": item["last_name"],
-                "full_name": item["full_name"],
-                "email": item["email"],
-                "employment_status": item["employment_status"],
-                "hire_date": item["hire_date"],
-                "effective_date": item["effective_date"],
-                "department": item["department"],
-                "salary_amount": item["salary_amount"],
-                "salary_currency": item["salary_currency"],
-                "synced_at": now,
-            },
-        )
+        ).first()
+
+        if existing is None:
+            emp = Employee.objects.create(
+                organization=organization,
+                data_source=data_source,
+                external_record_id=ext_id,
+                synced_at=now,
+                **{f: item[f] for f in compare_fields},
+            )
+            counts.created += 1
+        else:
+            changed = any(getattr(existing, f) != item[f] for f in compare_fields)
+            if changed:
+                for f in compare_fields:
+                    setattr(existing, f, item[f])
+                existing.synced_at = now
+                existing.save()
+                counts.updated += 1
+            else:
+                counts.unchanged += 1
+            emp = existing
+
         emp_by_ext[ext_id] = emp
-        processed += 1
 
     for asg_item in extraction.assignments:
         emp = emp_by_ext.get(asg_item["employee_external_id"])
@@ -476,13 +529,15 @@ def ingest_extracted_records(
                 "assignment_status": asg_item["assignment_status"],
                 "job_title": asg_item["job_title"],
                 "department": asg_item["department"],
+                "legal_employer": asg_item.get("legal_employer", ""),
                 "location": asg_item["location"],
                 "effective_start_date": asg_item["effective_start_date"],
+                "effective_end_date": asg_item.get("effective_end_date"),
                 "is_primary": asg_item["is_primary"],
             },
         )
 
-    return processed, 0
+    return counts
 
 
 def get_connector(source_type: str) -> BaseConnector:

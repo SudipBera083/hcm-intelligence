@@ -23,15 +23,16 @@ HCM Intelligence is an enterprise HR data quality, cross-system reconciliation, 
 
 ## Backend Structure (`backend/`)
 
-- `config/`: Core Django settings, JWT configuration, CORS, `drf-spectacular` OpenAPI schema, and root URL routing.
+- `config/`: Core Django settings, Celery app (`celery.py`), JWT configuration, CORS, `drf-spectacular` OpenAPI schema, and root URL routing.
 - `apps/accounts/`: Multi-tenant `Organization` and custom `User` model, JWT authentication endpoints, and `OrganizationScopedMixin` enforcing strict tenant isolation.
-- `apps/integrations/`: `DataSource`, `IntegrationExecution`, `AuditLog`, credential masking serializers, and the connector abstraction (`MockHRISConnector`, `GenericRESTConnector`, read-only `OracleFusionHCMConnector`).
+- `apps/integrations/`: `DataSource`, `IntegrationExecution`, `BackgroundTaskRun`, `SyncSchedule`, `WebhookEndpoint`, `WebhookDelivery`, `AuditLog`, Celery tasks (`tasks.py`), HMAC webhook engine (`webhooks.py`), and connector abstraction.
 - `apps/employees/`: Normalized `Employee` and `Assignment` models, search/filter/pagination API, and the `seed_demo_data` synthetic dataset command.
 - `apps/quality/`: Core intelligence engines in `services/`:
   - `identity_resolution.py` — Exact ID & configurable field matching, intra-source duplicate detection, missing record detection.
   - `validation_engine.py` — Configurable rule evaluation across employee and assignment records.
   - `reconciliation_engine.py` — Cross-system comparison across salary, department, status, effective date, email, and name.
-  - `scoring_engine.py` — Transparent 4-pillar quality scoring (Completeness, Validity, Uniqueness, Consistency).
+  - `scoring_engine.py` — Transparent 4-pillar quality scoring (Completeness 25%, Validity 30%, Uniqueness 20%, Consistency 25%).
+  - `analytics_engine.py` — Enterprise quality analytics, historical drift tracking (`DataDriftRecord`), integration analytics, SLA compliance (`IntegrationSLAPolicy`), deterministic root-cause grouping, and transparent 0–100 risk scoring.
   - `ai_service.py` — Evidence-gathering Gemini integration with deterministic fallback.
 
 ## Frontend Structure (`frontend/src/`)

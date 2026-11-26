@@ -78,7 +78,19 @@ export interface DataSource {
   credential_env_prefix: string;
   config_json: Record<string, unknown>;
   connection_status: "CONNECTED" | "DISCONNECTED" | "ERROR" | "UNCONFIGURED";
+  connection_mode?: "mock" | "live";
   last_synced_at: string | null;
+  last_execution?: {
+    id: string;
+    status: string;
+    completed_at: string | null;
+    duration_ms: number;
+    records_extracted: number;
+    records_created: number;
+    records_updated: number;
+    records_unchanged: number;
+    records_failed: number;
+  } | null;
   is_active: boolean;
   employee_count: number;
   created_at: string;
@@ -113,6 +125,7 @@ export interface EmployeeDetail extends EmployeeRecord {
     assignment_status: string;
     job_title: string;
     department: string;
+    legal_employer?: string;
     location: string;
     is_primary: boolean;
   }>;
@@ -164,6 +177,10 @@ export interface IntegrationExecutionItem {
   started_at: string | null;
   completed_at: string | null;
   duration_ms: number;
+  records_extracted: number;
+  records_created: number;
+  records_updated: number;
+  records_unchanged: number;
   records_processed: number;
   records_failed: number;
   retry_count: number;
@@ -176,13 +193,50 @@ export interface AIInvestigationItem {
   title: string;
   target_type: string;
   target_id: string;
+  issue_type: string;
+  severity: string;
+  confidence: "LOW" | "MEDIUM" | "HIGH";
   status: string;
   model_used: string;
   prompt_summary: string;
+  investigation_summary: string;
   confirmed_facts_json: string[];
   possible_causes_json: string[];
+  evidence_references_json: string[];
   recommended_actions_json: string[];
   technical_report_markdown: string;
   requested_by_username: string;
+  created_at: string;
+}
+
+export interface MonitoringSummary {
+  running_tasks: number;
+  pending_jobs: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  total_retries: number;
+  avg_duration_ms: number;
+  last_successful_sync: {
+    data_source: string;
+    completed_at: string;
+  } | null;
+  critical_alerts: number;
+  redis_status: {
+    available: boolean;
+    eager_mode: boolean;
+    error: string;
+  };
+}
+
+export interface BackgroundTaskItem {
+  id: string;
+  celery_task_id: string;
+  task_name: string;
+  status: string;
+  retry_count: number;
+  max_retries: number;
+  duration_ms: number;
+  result_json: Record<string, unknown>;
+  error_message: string;
   created_at: string;
 }

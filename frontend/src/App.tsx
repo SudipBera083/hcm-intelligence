@@ -6,6 +6,7 @@ import { ToastProvider } from "./context/ToastContext";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DataSourcesPage } from "./pages/DataSourcesPage";
 import { EmployeesPage } from "./pages/EmployeesPage";
+import { ExecutiveAnalyticsPage } from "./pages/ExecutiveAnalyticsPage";
 import { LoginPage } from "./pages/LoginPage";
 import {
   AIInvestigationPage,
@@ -35,6 +36,8 @@ function AppShell() {
     switch (activeSection) {
       case "dashboard":
         return <DashboardPage />;
+      case "executive-analytics":
+        return <ExecutiveAnalyticsPage />;
       case "data-sources":
         return <DataSourcesPage />;
       case "employees":

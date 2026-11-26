@@ -1,8 +1,12 @@
-from datetime import date
+import json
+from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock, patch
 
+import requests
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -12,7 +16,9 @@ from apps.integrations.models import DataSource, IntegrationExecution
 
 from .models import (
     AIInvestigation,
+    DataDriftRecord,
     EmployeeMatch,
+    IntegrationSLAPolicy,
     ReconciliationResult,
     ValidationResult,
     ValidationRule,
@@ -252,3 +258,290 @@ class Phase2IntelligenceEngineTests(APITestCase):
                 body = res.content.decode("utf-8")
                 self.assertIn("Visible Employee", body)
                 self.assertNotIn("Hidden Employee", body)
+
+
+class Day3GeminiInvestigationTests(APITestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="AI Org", slug="ai-org")
+        self.user = User.objects.create_user(
+            username="ai_user", password="Password123!", organization=self.org
+        )
+        self.src_a = DataSource.objects.create(
+            organization=self.org, name="Workday", source_type=DataSource.SourceType.MOCK_HRIS
+        )
+        self.src_b = DataSource.objects.create(
+            organization=self.org, name="BambooHR", source_type=DataSource.SourceType.MOCK_HRIS
+        )
+        Employee.objects.create(
+            organization=self.org, data_source=self.src_a, external_record_id="A-1",
+            employee_number="E-501", full_name="Salary Emp", department="Eng",
+            employment_status="TERMINATED", salary_amount=Decimal("120000"),
+        )
+        Employee.objects.create(
+            organization=self.org, data_source=self.src_b, external_record_id="B-1",
+            employee_number="E-501", full_name="Salary Emp", department="Eng",
+            employment_status="ACTIVE", salary_amount=Decimal("135000"),
+        )
+        run_reconciliation(self.org, self.src_a, self.src_b, actor=self.user)
+        self.client.force_authenticate(user=self.user)
+
+    @override_settings(GEMINI_API_KEY="test-fake-key", GEMINI_MODEL="gemini-2.5-flash")
+    @patch("apps.quality.ai_service.requests.post")
+    def test_gemini_successful_structured_response(self, mock_post):
+        payload = {
+            "investigation_summary": "E-501 has salary and status mismatches.",
+            "issue_type": "SALARY_MISMATCH",
+            "severity": "HIGH",
+            "confirmed_facts": ["REC:SALARY_MISMATCH:E-501 shows 120000 vs 135000."],
+            "possible_causes": ["Compensation sync lag."],
+            "evidence_references": ["REC:SALARY_MISMATCH:E-501"],
+            "recommended_actions": ["Review compensation sync logs."],
+            "confidence": "HIGH",
+        }
+        mock_resp = MagicMock(ok=True, status_code=200)
+        mock_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]
+        }
+        mock_post.return_value = mock_resp
+
+        res = self.client.post(
+            reverse("aiinvestigation-list"),
+            {
+                "title": "Salary mismatch for E-501",
+                "target_id": "E-501",
+                "issue_type": "SALARY_MISMATCH",
+                "prompt_summary": "Investigate salary drift",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["status"], AIInvestigation.Status.COMPLETED)
+        self.assertEqual(res.data["issue_type"], "SALARY_MISMATCH")
+        self.assertEqual(res.data["confidence"], "HIGH")
+        self.assertIn("REC:SALARY_MISMATCH:E-501", res.data["evidence_references_json"])
+
+    @override_settings(GEMINI_API_KEY="test-fake-key")
+    @patch("apps.quality.ai_service.requests.post")
+    def test_gemini_unavailable_falls_back_safely(self, mock_post):
+        mock_post.side_effect = requests.ConnectionError("Network unreachable")
+        res = self.client.post(
+            reverse("aiinvestigation-list"),
+            {
+                "title": "Status mismatch for E-501",
+                "target_id": "E-501",
+                "issue_type": "EMPLOYMENT_STATUS_MISMATCH",
+                "prompt_summary": "Investigate status drift",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["status"], AIInvestigation.Status.FAILED)
+        self.assertEqual(res.data["model_used"], "deterministic-evidence-analyzer")
+        self.assertGreater(len(res.data["evidence_references_json"]), 0)
+
+    @override_settings(GEMINI_API_KEY="test-fake-key")
+    @patch("apps.quality.ai_service.requests.post")
+    def test_gemini_malformed_json_uses_safe_fallback(self, mock_post):
+        mock_resp = MagicMock(ok=True, status_code=200)
+        mock_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "{not valid json"}]}}]
+        }
+        mock_post.return_value = mock_resp
+
+        res = self.client.post(
+            reverse("aiinvestigation-list"),
+            {
+                "title": "Malformed response test",
+                "target_id": "E-501",
+                "prompt_summary": "Verify malformed JSON fallback",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["model_used"], "deterministic-evidence-analyzer")
+        self.assertGreater(len(res.data["confirmed_facts_json"]), 0)
+
+    @override_settings(GEMINI_API_KEY="")
+    def test_salary_and_status_investigation_evidence_references(self):
+        res = self.client.post(
+            reverse("aiinvestigation-list"),
+            {
+                "title": "E-501 employment status investigation",
+                "target_id": "E-501",
+                "issue_type": "EMPLOYMENT_STATUS_MISMATCH",
+                "prompt_summary": "Check status mismatch",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["issue_type"], "EMPLOYMENT_STATUS_MISMATCH")
+        self.assertIn("REC:STATUS_MISMATCH:E-501", res.data["evidence_references_json"])
+        self.assertIn("REC:SALARY_MISMATCH:E-501", res.data["evidence_references_json"])
+
+    def test_pdf_report_generation_for_all_five_report_types(self):
+        for rtype in (
+            "executive-quality",
+            "reconciliation",
+            "validation",
+            "integration-health",
+            "ai-investigation",
+        ):
+            res = self.client.get(reverse("report-pdf-export", args=[rtype]))
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res["Content-Type"], "application/pdf")
+            self.assertTrue(res.content.startswith(b"%PDF-"))
+
+
+class Day5ExecutiveAnalyticsTests(APITestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="Analytics Org", slug="analytics-org")
+        self.other_org = Organization.objects.create(name="Other Analytics", slug="other-ana")
+        self.admin = User.objects.create_user(
+            username="ana_admin",
+            password="Password123!",
+            organization=self.org,
+            role=User.Role.ADMIN,
+        )
+        self.viewer = User.objects.create_user(
+            username="ana_viewer",
+            password="Password123!",
+            organization=self.org,
+            role=User.Role.VIEWER,
+        )
+        self.other_user = User.objects.create_user(
+            username="ana_other",
+            password="Password123!",
+            organization=self.other_org,
+            role=User.Role.ADMIN,
+        )
+        self.src_a = DataSource.objects.create(
+            organization=self.org, name="Workday", source_type=DataSource.SourceType.MOCK_HRIS
+        )
+        self.src_b = DataSource.objects.create(
+            organization=self.org, name="BambooHR", source_type=DataSource.SourceType.MOCK_HRIS
+        )
+        self.client.force_authenticate(user=self.admin)
+
+    def test_empty_dataset_analytics_returns_safe_defaults(self):
+        res = self.client.get(reverse("executive-analytics"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["data_quality"]["total_employees"], 0)
+        self.assertEqual(res.data["kpis"]["overall_data_quality_score"], 100.0)
+        self.assertEqual(res.data["kpis"]["integration_reliability_score"], 100.0)
+
+    def test_drift_tracking_recurring_and_resolved_and_risk_scoring(self):
+        emp_a = Employee.objects.create(
+            organization=self.org, data_source=self.src_a, external_record_id="A1",
+            employee_number="E-700", full_name="Drift User", email="d@example.test",
+            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("100000"),
+            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
+        )
+        emp_b = Employee.objects.create(
+            organization=self.org, data_source=self.src_b, external_record_id="B1",
+            employee_number="E-700", full_name="Drift User", email="d@example.test",
+            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("110000"),
+            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
+        )
+
+        # 1st reconciliation -> OPEN drift
+        run_reconciliation(self.org, self.src_a, self.src_b, actor=self.admin)
+        drift = DataDriftRecord.objects.get(
+            organization=self.org, employee_identifier="E-700", affected_field="salary_amount"
+        )
+        self.assertEqual(drift.status, DataDriftRecord.Status.OPEN)
+        self.assertEqual(drift.occurrence_count, 1)
+
+        # 2nd reconciliation -> RECURRING drift
+        run_reconciliation(self.org, self.src_a, self.src_b, actor=self.admin)
+        drift.refresh_from_db()
+        self.assertEqual(drift.status, DataDriftRecord.Status.RECURRING)
+        self.assertEqual(drift.occurrence_count, 2)
+
+        # Check risk score & explanation in executive analytics
+        res = self.client.get(reverse("executive-analytics"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        risks = res.data["highest_risk_discrepancies"]
+        self.assertEqual(len(risks), 1)
+        self.assertGreater(risks[0]["risk_score"], 0)
+        self.assertIn("Occurrences(x2=10)", risks[0]["score_explanation"])
+
+        # Fix mismatch and re-reconcile -> RESOLVED
+        emp_b.salary_amount = Decimal("100000")
+        emp_b.save()
+        run_reconciliation(self.org, self.src_a, self.src_b, actor=self.admin)
+        drift.refresh_from_db()
+        self.assertEqual(drift.status, DataDriftRecord.Status.RESOLVED)
+        self.assertIsNotNone(drift.resolved_at)
+
+    def test_integration_analytics_sla_violations_and_date_filtering(self):
+        IntegrationSLAPolicy.objects.create(
+            organization=self.org,
+            data_source=self.src_a,
+            max_duration_ms=100,
+            max_sync_interval_hours=24,
+            max_failure_rate_pct=Decimal("10.00"),
+        )
+        now = timezone.now()
+        IntegrationExecution.objects.create(
+            organization=self.org, data_source=self.src_a,
+            status=IntegrationExecution.Status.SUCCESS,
+            duration_ms=50, records_processed=10, completed_at=now,
+        )
+        IntegrationExecution.objects.create(
+            organization=self.org, data_source=self.src_a,
+            status=IntegrationExecution.Status.FAILED,
+            duration_ms=500, records_processed=0, retry_count=1,
+        )
+
+        res = self.client.get(reverse("executive-analytics"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        integ = res.data["integration_analytics"]
+        self.assertEqual(integ["total_executions"], 2)
+        self.assertEqual(integ["success_percentage"], 50.0)
+        sla = res.data["sla_monitoring"]
+        self.assertEqual(sla["sla_compliance_percentage"], 0.0)
+        self.assertFalse(sla["policies"][0]["is_compliant"])
+
+        # Date-range filtering in the future returns 0 executions
+        future = (now + timedelta(days=5)).strftime("%Y-%m-%d")
+        res_filtered = self.client.get(
+            reverse("executive-analytics"), {"start_date": future}
+        )
+        self.assertEqual(res_filtered.data["integration_analytics"]["total_executions"], 0)
+
+    def test_root_cause_grouping_and_large_dataset_and_isolation(self):
+        rule = ValidationRule.objects.create(
+            organization=self.org, rule_code="VAL-004", name="Email",
+            category=ValidationRule.Category.FORMAT, severity=ValidationRule.Severity.HIGH,
+            target_field="email",
+        )
+        emps = [
+            Employee(
+                organization=self.org, data_source=self.src_a,
+                external_record_id=f"L-{i}", employee_number=f"E-L{i}",
+                full_name=f"Synth {i}", email="bad-email",
+            )
+            for i in range(120)
+        ]
+        Employee.objects.bulk_create(emps)
+        run_validation_scan(self.org, actor=self.admin)
+
+        res = self.client.get(reverse("executive-analytics"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["data_quality"]["total_employees"], 120)
+        self.assertEqual(res.data["data_quality"]["invalid_employees"], 120)
+        self.assertEqual(res.data["root_cause_analytics"]["by_rule"][0]["count"], 120)
+
+        # Organization isolation: other_org sees 0
+        self.client.force_authenticate(user=self.other_user)
+        other_res = self.client.get(reverse("executive-analytics"))
+        self.assertEqual(other_res.data["data_quality"]["total_employees"], 0)
+
+        # RBAC: VIEWER cannot create SLA policy
+        self.client.force_authenticate(user=self.viewer)
+        rbac_res = self.client.post(
+            reverse("slapolicy-list"),
+            {"data_source": str(self.src_b.id), "max_duration_ms": 500},
+            format="json",
+        )
+        self.assertEqual(rbac_res.status_code, status.HTTP_403_FORBIDDEN)

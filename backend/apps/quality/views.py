@@ -9,13 +9,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.mixins import OrganizationScopedMixin
+from apps.accounts.permissions import IsOrganizationAdminOrReadOnly
 from apps.employees.models import Employee
 from apps.integrations.models import AuditLog, DataSource, IntegrationExecution
 
 from .ai_service import GeminiInvestigationService, gather_investigation_evidence
+from .pdf_reports import build_pdf_report
 from .models import (
     AIInvestigation,
+    DataDriftRecord,
     EmployeeMatch,
+    IntegrationSLAPolicy,
     ReconciliationJob,
     ReconciliationResult,
     ValidationResult,
@@ -23,7 +27,9 @@ from .models import (
 )
 from .serializers import (
     AIInvestigationSerializer,
+    DataDriftRecordSerializer,
     EmployeeMatchSerializer,
+    IntegrationSLAPolicySerializer,
     ReconciliationJobSerializer,
     ReconciliationResultSerializer,
     ResolveIdentitiesSerializer,
@@ -32,6 +38,7 @@ from .serializers import (
     ValidationResultSerializer,
     ValidationRuleSerializer,
 )
+from .services.analytics_engine import get_executive_analytics
 from .services.identity_resolution import resolve_identities
 from .services.reconciliation_engine import run_reconciliation
 from .services.scoring_engine import calculate_quality_scores
@@ -164,23 +171,33 @@ class AIInvestigationViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             "target_type", AIInvestigation.TargetType.GENERAL
         )
         target_id = serializer.validated_data.get("target_id", "")
+        issue_type = serializer.validated_data.get(
+            "issue_type", AIInvestigation.IssueType.GENERAL
+        )
         prompt_summary = serializer.validated_data.get("prompt_summary", "")
 
         evidence = gather_investigation_evidence(org, target_type, target_id)
         evidence["organization"] = org.name
         evidence["prompt_summary"] = prompt_summary
 
-        analysis = GeminiInvestigationService.analyze_issue(title, evidence)
+        analysis = GeminiInvestigationService.analyze_issue(
+            title, evidence, issue_type=issue_type
+        )
         investigation = AIInvestigation.objects.create(
             organization=org,
             title=title,
             target_type=target_type,
             target_id=target_id,
+            issue_type=analysis["issue_type"],
+            severity=analysis["severity"],
+            confidence=analysis["confidence"],
             prompt_summary=prompt_summary,
+            investigation_summary=analysis["investigation_summary"],
             status=analysis["status"],
             model_used=analysis["model_used"],
             confirmed_facts_json=analysis["confirmed_facts"],
             possible_causes_json=analysis["possible_causes"],
+            evidence_references_json=analysis["evidence_references"],
             recommended_actions_json=analysis["recommended_actions"],
             technical_report_markdown=analysis["technical_report_markdown"],
             requested_by=request.user,
@@ -391,3 +408,72 @@ class ReportExportView(APIView):
             resource_id=report_type,
         )
         return response
+
+
+class ReportPDFExportView(APIView):
+    """Generate and download real database-backed PDF reports."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, report_type: str):
+        user = request.user
+        if not user.organization_id:
+            return Response(
+                {"detail": "User is not assigned to an organization."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        org = user.organization
+        try:
+            pdf_bytes = build_pdf_report(org, report_type)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+
+        AuditLog.objects.create(
+            organization=org,
+            actor=user,
+            action="PDF_REPORT_EXPORTED",
+            resource_type="Report",
+            resource_id=report_type,
+        )
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{report_type}_report.pdf"'
+        return response
+
+
+class DataDriftRecordViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelViewSet):
+    """Historical cross-system HR data drift records."""
+
+    queryset = DataDriftRecord.objects.select_related("source_a", "source_b").all()
+    serializer_class = DataDriftRecordSerializer
+    filterset_fields = ["status", "severity", "affected_field"]
+    search_fields = ["employee_identifier", "affected_field"]
+
+
+class IntegrationSLAPolicyViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
+    """Configure integration SLA thresholds (Admin-only mutations)."""
+
+    queryset = IntegrationSLAPolicy.objects.select_related("data_source").all()
+    serializer_class = IntegrationSLAPolicySerializer
+    permission_classes = [IsOrganizationAdminOrReadOnly]
+    filterset_fields = ["is_active"]
+
+
+class ExecutiveAnalyticsView(APIView):
+    """Enterprise analytics endpoint for quality, drift, SLA, root cause, and risk scoring."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if not user.organization_id:
+            return Response(
+                {"detail": "User is not assigned to an organization."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        payload = get_executive_analytics(
+            user.organization,
+            data_source_id=request.query_params.get("data_source"),
+            start_date=request.query_params.get("start_date"),
+            end_date=request.query_params.get("end_date"),
+        )
+        return Response(payload)

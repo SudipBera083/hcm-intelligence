@@ -20,6 +20,7 @@ from apps.quality.models import (
     ValidationRule,
 )
 
+from .analytics_engine import record_quality_snapshot, sync_drift_from_reconciliation
 from .identity_resolution import resolve_identities
 
 DEFAULT_COMPARISON_FIELDS = [
@@ -171,6 +172,9 @@ def run_reconciliation(
     job.missing_in_b_count = missing_b
     job.duplicate_count = dup_count
     job.save()
+
+    sync_drift_from_reconciliation(job)
+    record_quality_snapshot(organization)
 
     AuditLog.objects.create(
         organization=organization,

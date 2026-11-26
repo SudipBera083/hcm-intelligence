@@ -220,6 +220,22 @@ class AIInvestigation(TimeStampedUUIDModel):
         FAILED = "FAILED", "Failed"
         AI_DISABLED = "AI_DISABLED", "AI Disabled"
 
+    class IssueType(models.TextChoices):
+        SALARY_MISMATCH = "SALARY_MISMATCH", "Salary Mismatch"
+        EMPLOYMENT_STATUS_MISMATCH = "EMPLOYMENT_STATUS_MISMATCH", "Employment Status Mismatch"
+        MISSING_EMPLOYEE = "MISSING_EMPLOYEE", "Missing Employee"
+        DUPLICATE_EMPLOYEE = "DUPLICATE_EMPLOYEE", "Duplicate Employee"
+        INVALID_EMPLOYEE_INFO = "INVALID_EMPLOYEE_INFO", "Invalid Employee Information"
+        EFFECTIVE_DATE_MISMATCH = "EFFECTIVE_DATE_MISMATCH", "Effective-Date Mismatch"
+        ASSIGNMENT_MISMATCH = "ASSIGNMENT_MISMATCH", "Assignment Mismatch"
+        INTEGRATION_FAILURE = "INTEGRATION_FAILURE", "Integration Failure"
+        GENERAL = "GENERAL", "General"
+
+    class Confidence(models.TextChoices):
+        LOW = "LOW", "Low"
+        MEDIUM = "MEDIUM", "Medium"
+        HIGH = "HIGH", "High"
+
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="ai_investigations"
     )
@@ -228,13 +244,26 @@ class AIInvestigation(TimeStampedUUIDModel):
         max_length=32, choices=TargetType.choices, default=TargetType.GENERAL
     )
     target_id = models.CharField(max_length=100, blank=True, default="")
+    issue_type = models.CharField(
+        max_length=40, choices=IssueType.choices, default=IssueType.GENERAL
+    )
+    severity = models.CharField(
+        max_length=20,
+        choices=ValidationRule.Severity.choices,
+        default=ValidationRule.Severity.MEDIUM,
+    )
+    confidence = models.CharField(
+        max_length=10, choices=Confidence.choices, default=Confidence.MEDIUM
+    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.PENDING
     )
     model_used = models.CharField(max_length=80, blank=True, default="")
     prompt_summary = models.TextField(blank=True, default="")
+    investigation_summary = models.TextField(blank=True, default="")
     confirmed_facts_json = models.JSONField(default=list, blank=True)
     possible_causes_json = models.JSONField(default=list, blank=True)
+    evidence_references_json = models.JSONField(default=list, blank=True)
     recommended_actions_json = models.JSONField(default=list, blank=True)
     technical_report_markdown = models.TextField(blank=True, default="")
     requested_by = models.ForeignKey(
@@ -314,3 +343,113 @@ class EmployeeMatch(TimeStampedUUIDModel):
 
     def __str__(self) -> str:
         return f"{self.employee_identifier} [{self.match_type}] ({self.confidence_score}%)"
+
+
+class DataDriftRecord(TimeStampedUUIDModel):
+    """Historical discrepancy tracking for cross-system HR data drift."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        RECURRING = "RECURRING", "Recurring"
+        RESOLVED = "RESOLVED", "Resolved"
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="drift_records"
+    )
+    source_a = models.ForeignKey(
+        DataSource, on_delete=models.CASCADE, related_name="drift_as_a"
+    )
+    source_b = models.ForeignKey(
+        DataSource, on_delete=models.CASCADE, related_name="drift_as_b"
+    )
+    employee_identifier = models.CharField(max_length=120, db_index=True)
+    affected_field = models.CharField(max_length=80, db_index=True)
+    mismatch_type = models.CharField(max_length=32)
+    first_detected_at = models.DateTimeField(default=timezone.now)
+    last_detected_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    occurrence_count = models.PositiveIntegerField(default=1)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.OPEN
+    )
+    severity = models.CharField(
+        max_length=20,
+        choices=ValidationRule.Severity.choices,
+        default=ValidationRule.Severity.MEDIUM,
+    )
+    latest_source_a_value = models.CharField(max_length=255, blank=True, default="")
+    latest_source_b_value = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-last_detected_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "organization",
+                    "source_a",
+                    "source_b",
+                    "employee_identifier",
+                    "affected_field",
+                ],
+                name="uniq_drift_org_sources_emp_field",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["organization", "status"]),
+            models.Index(fields=["organization", "severity"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.employee_identifier}.{self.affected_field} [{self.status} x{self.occurrence_count}]"
+
+
+class IntegrationSLAPolicy(TimeStampedUUIDModel):
+    """Configurable SLA thresholds per connected DataSource."""
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="sla_policies"
+    )
+    data_source = models.OneToOneField(
+        DataSource, on_delete=models.CASCADE, related_name="sla_policy"
+    )
+    max_duration_ms = models.PositiveIntegerField(default=30000)
+    max_sync_interval_hours = models.PositiveIntegerField(default=24)
+    max_failure_rate_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default=5.00
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["data_source__name"]
+        indexes = [
+            models.Index(fields=["organization", "is_active"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"SLA: {self.data_source.name} (<={self.max_duration_ms}ms)"
+
+
+class DataQualitySnapshot(TimeStampedUUIDModel):
+    """Point-in-time snapshot for historical data quality trend reporting."""
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="quality_snapshots"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now, db_index=True)
+    overall_score = models.FloatField(default=100.0)
+    completeness = models.FloatField(default=100.0)
+    validity = models.FloatField(default=100.0)
+    uniqueness = models.FloatField(default=100.0)
+    consistency = models.FloatField(default=100.0)
+    total_employees = models.PositiveIntegerField(default=0)
+    open_failures = models.PositiveIntegerField(default=0)
+    open_mismatches = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["recorded_at"]
+        indexes = [
+            models.Index(fields=["organization", "recorded_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.organization.name} ({self.overall_score}% @ {self.recorded_at:%Y-%m-%d})"

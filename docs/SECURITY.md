@@ -17,5 +17,5 @@ Every tenant-owned model includes an `organization` ForeignKey. All API ViewSets
 - Prompts instruct the model to separate **Confirmed Facts** (directly observed in the JSON evidence) from **Possible Causes** (hypotheses).
 - When `GEMINI_API_KEY` is unset, a deterministic local analyzer processes only observed database evidence.
 
-## 4. Audit Logging
-Security-relevant actions (data source creation/testing/syncing, validation scans, reconciliation runs, identity resolution, and CSV report exports) are recorded in `AuditLog`.
+## 4. Audit Logging & Webhook Security
+Security-relevant actions (data source creation/testing/syncing, validation scans, reconciliation runs, identity resolution, and CSV/PDF report exports) are recorded in `AuditLog`. Outbound webhooks sign payloads using HMAC-SHA256 (`X-HCM-Signature`), enforce timeouts, never expose `signing_secret` in API responses, and omit employee PII and credentials from event payloads.

@@ -305,6 +305,7 @@ export function EmployeesPage() {
                         </div>
                         <div className="mt-1 text-slate-500">
                           {asg.assignment_number} • {asg.location}
+                          {asg.legal_employer ? ` • ${asg.legal_employer}` : ""}
                         </div>
                       </div>
                     ))}

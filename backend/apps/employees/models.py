@@ -70,6 +70,7 @@ class Assignment(TimeStampedUUIDModel):
     assignment_status = models.CharField(max_length=60, blank=True, default="")
     job_title = models.CharField(max_length=150, blank=True, default="")
     department = models.CharField(max_length=150, blank=True, default="")
+    legal_employer = models.CharField(max_length=150, blank=True, default="")
     location = models.CharField(max_length=150, blank=True, default="")
     manager_employee_number = models.CharField(max_length=100, blank=True, default="")
     effective_start_date = models.DateField(null=True, blank=True)

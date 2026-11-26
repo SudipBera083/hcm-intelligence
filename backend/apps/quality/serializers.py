@@ -2,7 +2,9 @@ from rest_framework import serializers
 
 from .models import (
     AIInvestigation,
+    DataDriftRecord,
     EmployeeMatch,
+    IntegrationSLAPolicy,
     ReconciliationJob,
     ReconciliationResult,
     ValidationResult,
@@ -195,24 +197,121 @@ class AIInvestigationSerializer(serializers.ModelSerializer):
             "title",
             "target_type",
             "target_id",
+            "issue_type",
+            "severity",
+            "confidence",
             "status",
             "model_used",
             "prompt_summary",
+            "investigation_summary",
             "confirmed_facts_json",
             "possible_causes_json",
+            "evidence_references_json",
             "recommended_actions_json",
             "technical_report_markdown",
             "requested_by_username",
             "created_at",
         ]
+
+
+class DataDriftRecordSerializer(serializers.ModelSerializer):
+    source_a_name = serializers.CharField(source="source_a.name", read_only=True)
+    source_b_name = serializers.CharField(source="source_b.name", read_only=True)
+
+    class Meta:
+        model = DataDriftRecord
+        fields = [
+            "id",
+            "source_a_name",
+            "source_b_name",
+            "employee_identifier",
+            "affected_field",
+            "mismatch_type",
+            "first_detected_at",
+            "last_detected_at",
+            "resolved_at",
+            "occurrence_count",
+            "status",
+            "severity",
+            "latest_source_a_value",
+            "latest_source_b_value",
+        ]
+        read_only_fields = fields
+
+
+class IntegrationSLAPolicySerializer(serializers.ModelSerializer):
+    data_source_name = serializers.CharField(source="data_source.name", read_only=True)
+
+    class Meta:
+        model = IntegrationSLAPolicy
+        fields = [
+            "id",
+            "data_source",
+            "data_source_name",
+            "max_duration_ms",
+            "max_sync_interval_hours",
+            "max_failure_rate_pct",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
         read_only_fields = [
             "id",
+            "severity",
+            "confidence",
             "status",
             "model_used",
+            "investigation_summary",
             "confirmed_facts_json",
             "possible_causes_json",
+            "evidence_references_json",
             "recommended_actions_json",
             "technical_report_markdown",
             "requested_by_username",
             "created_at",
         ]
+
+
+class DataDriftRecordSerializer(serializers.ModelSerializer):
+    source_a_name = serializers.CharField(source="source_a.name", read_only=True)
+    source_b_name = serializers.CharField(source="source_b.name", read_only=True)
+
+    class Meta:
+        model = DataDriftRecord
+        fields = [
+            "id",
+            "source_a_name",
+            "source_b_name",
+            "employee_identifier",
+            "affected_field",
+            "mismatch_type",
+            "first_detected_at",
+            "last_detected_at",
+            "resolved_at",
+            "occurrence_count",
+            "status",
+            "severity",
+            "latest_source_a_value",
+            "latest_source_b_value",
+        ]
+        read_only_fields = fields
+
+
+class IntegrationSLAPolicySerializer(serializers.ModelSerializer):
+    data_source_name = serializers.CharField(source="data_source.name", read_only=True)
+
+    class Meta:
+        model = IntegrationSLAPolicy
+        fields = [
+            "id",
+            "data_source",
+            "data_source_name",
+            "max_duration_ms",
+            "max_sync_interval_hours",
+            "max_failure_rate_pct",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]

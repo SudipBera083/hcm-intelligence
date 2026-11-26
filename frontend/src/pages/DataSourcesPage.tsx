@@ -56,16 +56,24 @@ export function DataSourcesPage() {
   const handleSync = async (id: string) => {
     setSyncingId(id);
     try {
-      const res = await apiClient.post<{ status: string; records_processed: number }>(
-        `/data-sources/${id}/sync/`
-      );
+      const res = await apiClient.post<{
+        duplicate_prevented: boolean;
+        task: { status: string; error_message?: string };
+      }>(`/data-sources/${id}/sync-async/`);
       addToast(
-        `Sync ${res.data.status}: ${res.data.records_processed} records processed.`,
-        res.data.status === "SUCCESS" ? "success" : "info"
+        res.data.duplicate_prevented
+          ? "Sync already running for this data source."
+          : `Async sync ${res.data.task.status}.`,
+        res.data.task.status === "COMPLETED" ? "success" : "info"
       );
       await loadSources();
-    } catch {
-      addToast("Sync execution failed.", "error");
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 409) {
+        addToast("A synchronization task is already in progress for this source.", "info");
+      } else {
+        addToast("Sync execution failed.", "error");
+      }
     } finally {
       setSyncingId(null);
     }
@@ -137,17 +145,33 @@ export function DataSourcesPage() {
 
                 <dl className="mt-4 space-y-1.5 text-xs">
                   <div className="flex justify-between">
+                    <dt className="text-slate-500 dark:text-slate-400">Mode</dt>
+                    <dd className="font-medium uppercase text-slate-900 dark:text-slate-100">
+                      {src.connection_mode || "mock"}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
                     <dt className="text-slate-500 dark:text-slate-400">Employees</dt>
                     <dd className="font-medium text-slate-900 dark:text-slate-100">
                       {src.employee_count}
                     </dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt className="text-slate-500 dark:text-slate-400">Auth Mode</dt>
+                    <dt className="text-slate-500 dark:text-slate-400">Last Sync</dt>
                     <dd className="font-medium text-slate-900 dark:text-slate-100">
-                      {src.auth_type}
+                      {src.last_synced_at
+                        ? new Date(src.last_synced_at).toLocaleString()
+                        : "Never"}
                     </dd>
                   </div>
+                  {src.last_execution && (
+                    <div className="flex justify-between">
+                      <dt className="text-slate-500 dark:text-slate-400">Last Run</dt>
+                      <dd className="font-medium text-slate-900 dark:text-slate-100">
+                        {src.last_execution.status} ({src.last_execution.records_extracted} ext)
+                      </dd>
+                    </div>
+                  )}
                   {src.credential_env_prefix && (
                     <div className="flex justify-between">
                       <dt className="text-slate-500 dark:text-slate-400">Env Prefix</dt>

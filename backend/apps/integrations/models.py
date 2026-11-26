@@ -84,6 +84,10 @@ class IntegrationExecution(TimeStampedUUIDModel):
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     duration_ms = models.PositiveIntegerField(default=0)
+    records_extracted = models.PositiveIntegerField(default=0)
+    records_created = models.PositiveIntegerField(default=0)
+    records_updated = models.PositiveIntegerField(default=0)
+    records_unchanged = models.PositiveIntegerField(default=0)
     records_processed = models.PositiveIntegerField(default=0)
     records_failed = models.PositiveIntegerField(default=0)
     retry_count = models.PositiveSmallIntegerField(default=0)
@@ -129,3 +133,140 @@ class AuditLog(TimeStampedUUIDModel):
 
     def __str__(self) -> str:
         return f"{self.action} on {self.resource_type} ({self.resource_id})"
+
+
+class BackgroundTaskRun(TimeStampedUUIDModel):
+    """Tracks Celery asynchronous task executions, retries, durations, and idempotency."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        RUNNING = "RUNNING", "Running"
+        RETRYING = "RETRYING", "Retrying"
+        COMPLETED = "COMPLETED", "Completed"
+        FAILED = "FAILED", "Failed"
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="background_tasks"
+    )
+    celery_task_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    task_name = models.CharField(max_length=100, db_index=True)
+    idempotency_key = models.CharField(max_length=180, blank=True, default="", db_index=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    max_retries = models.PositiveSmallIntegerField(default=3)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    duration_ms = models.PositiveIntegerField(default=0)
+    result_json = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True, default="")
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triggered_tasks",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organization", "status"]),
+            models.Index(fields=["organization", "idempotency_key"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.task_name} [{self.status}]"
+
+
+class SyncSchedule(TimeStampedUUIDModel):
+    """Configurable synchronization schedule per DataSource."""
+
+    class Frequency(models.TextChoices):
+        MANUAL = "MANUAL", "Manual"
+        HOURLY = "HOURLY", "Hourly"
+        DAILY = "DAILY", "Daily"
+        WEEKLY = "WEEKLY", "Weekly"
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="sync_schedules"
+    )
+    data_source = models.OneToOneField(
+        DataSource, on_delete=models.CASCADE, related_name="sync_schedule"
+    )
+    frequency = models.CharField(
+        max_length=16, choices=Frequency.choices, default=Frequency.MANUAL
+    )
+    is_enabled = models.BooleanField(default=False)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["data_source__name"]
+        indexes = [
+            models.Index(fields=["organization", "is_enabled"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.data_source.name} ({self.frequency})"
+
+
+class WebhookEndpoint(TimeStampedUUIDModel):
+    """Organization-scoped outbound webhook endpoint configuration."""
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="webhook_endpoints"
+    )
+    name = models.CharField(max_length=120)
+    url = models.URLField(max_length=500)
+    # Name of env var or masked internal signing secret (never exposed in API responses)
+    signing_secret = models.CharField(max_length=255, blank=True, default="")
+    events_json = models.JSONField(default=list, blank=True)
+    is_active = models.BooleanField(default=True)
+    timeout_seconds = models.PositiveSmallIntegerField(default=5)
+
+    class Meta:
+        ordering = ["name"]
+        indexes = [
+            models.Index(fields=["organization", "is_active"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.url})"
+
+
+class WebhookDelivery(TimeStampedUUIDModel):
+    """Tracks outbound webhook delivery attempts, HMAC signatures, and retries."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        DELIVERED = "DELIVERED", "Delivered"
+        FAILED = "FAILED", "Failed"
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="webhook_deliveries"
+    )
+    endpoint = models.ForeignKey(
+        WebhookEndpoint, on_delete=models.CASCADE, related_name="deliveries"
+    )
+    event_type = models.CharField(max_length=64)
+    payload_json = models.JSONField(default=dict, blank=True)
+    signature_header = models.CharField(max_length=128, blank=True, default="")
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    error_message = models.TextField(blank=True, default="")
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organization", "status"]),
+            models.Index(fields=["endpoint", "-created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.event_type} -> {self.endpoint.name} [{self.status}]"

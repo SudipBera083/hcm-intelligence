@@ -12,6 +12,7 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  TrendingUp,
   Users,
   X,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { useTheme } from "../context/ThemeContext";
 
 export type NavSection =
   | "dashboard"
+  | "executive-analytics"
   | "data-sources"
   | "employees"
   | "validation"
@@ -36,6 +38,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "executive-analytics", label: "Executive Analytics", icon: TrendingUp },
   { id: "data-sources", label: "Data Sources", icon: Database },
   { id: "employees", label: "Employee Records", icon: Users },
   { id: "validation", label: "Data Validation", icon: ShieldCheck },

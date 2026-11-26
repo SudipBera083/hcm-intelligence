@@ -1,6 +1,15 @@
 from rest_framework import serializers
 
-from .models import AuditLog, DataSource, IntegrationExecution
+from .models import (
+    AuditLog,
+    BackgroundTaskRun,
+    DataSource,
+    IntegrationExecution,
+    SyncSchedule,
+    WebhookDelivery,
+    WebhookEndpoint,
+)
+from .webhooks import validate_webhook_url
 
 SENSITIVE_KEYS = {"password", "secret", "token", "api_key", "authorization", "client_secret"}
 
@@ -22,6 +31,8 @@ def mask_sensitive_dict(data: dict) -> dict:
 
 class DataSourceSerializer(serializers.ModelSerializer):
     employee_count = serializers.IntegerField(read_only=True, default=0)
+    connection_mode = serializers.SerializerMethodField()
+    last_execution = serializers.SerializerMethodField()
 
     class Meta:
         model = DataSource
@@ -34,7 +45,9 @@ class DataSourceSerializer(serializers.ModelSerializer):
             "credential_env_prefix",
             "config_json",
             "connection_status",
+            "connection_mode",
             "last_synced_at",
+            "last_execution",
             "is_active",
             "employee_count",
             "created_at",
@@ -43,11 +56,36 @@ class DataSourceSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "connection_status",
+            "connection_mode",
             "last_synced_at",
+            "last_execution",
             "employee_count",
             "created_at",
             "updated_at",
         ]
+
+    def get_connection_mode(self, obj: DataSource) -> str:
+        if obj.source_type == DataSource.SourceType.MOCK_HRIS:
+            return "mock"
+        if (obj.config_json or {}).get("mock_mode"):
+            return "mock"
+        return "live"
+
+    def get_last_execution(self, obj: DataSource):
+        latest = obj.executions.order_by("-created_at").first()
+        if not latest:
+            return None
+        return {
+            "id": str(latest.id),
+            "status": latest.status,
+            "completed_at": latest.completed_at,
+            "duration_ms": latest.duration_ms,
+            "records_extracted": latest.records_extracted,
+            "records_created": latest.records_created,
+            "records_updated": latest.records_updated,
+            "records_unchanged": latest.records_unchanged,
+            "records_failed": latest.records_failed,
+        }
 
     def validate_config_json(self, value):
         if not isinstance(value, dict):
@@ -81,6 +119,10 @@ class IntegrationExecutionSerializer(serializers.ModelSerializer):
             "started_at",
             "completed_at",
             "duration_ms",
+            "records_extracted",
+            "records_created",
+            "records_updated",
+            "records_unchanged",
             "records_processed",
             "records_failed",
             "retry_count",
@@ -106,6 +148,105 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "resource_id",
             "details_json",
             "ip_address",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class BackgroundTaskRunSerializer(serializers.ModelSerializer):
+    triggered_by_username = serializers.CharField(
+        source="triggered_by.username", read_only=True, default=""
+    )
+
+    class Meta:
+        model = BackgroundTaskRun
+        fields = [
+            "id",
+            "celery_task_id",
+            "task_name",
+            "idempotency_key",
+            "status",
+            "retry_count",
+            "max_retries",
+            "started_at",
+            "completed_at",
+            "duration_ms",
+            "result_json",
+            "error_message",
+            "triggered_by_username",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class SyncScheduleSerializer(serializers.ModelSerializer):
+    data_source_name = serializers.CharField(source="data_source.name", read_only=True)
+
+    class Meta:
+        model = SyncSchedule
+        fields = [
+            "id",
+            "data_source",
+            "data_source_name",
+            "frequency",
+            "is_enabled",
+            "last_run_at",
+            "next_run_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "last_run_at", "next_run_at", "created_at", "updated_at"]
+
+
+class WebhookEndpointSerializer(serializers.ModelSerializer):
+    signing_secret = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, default=""
+    )
+    has_signing_secret = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WebhookEndpoint
+        fields = [
+            "id",
+            "name",
+            "url",
+            "signing_secret",
+            "has_signing_secret",
+            "events_json",
+            "is_active",
+            "timeout_seconds",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "has_signing_secret", "created_at", "updated_at"]
+
+    def get_has_signing_secret(self, obj: WebhookEndpoint) -> bool:
+        return bool(obj.signing_secret)
+
+    def validate_url(self, value: str) -> str:
+        try:
+            return validate_webhook_url(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
+
+
+class WebhookDeliverySerializer(serializers.ModelSerializer):
+    endpoint_name = serializers.CharField(source="endpoint.name", read_only=True)
+
+    class Meta:
+        model = WebhookDelivery
+        fields = [
+            "id",
+            "endpoint",
+            "endpoint_name",
+            "event_type",
+            "payload_json",
+            "signature_header",
+            "status",
+            "http_status",
+            "retry_count",
+            "error_message",
+            "delivered_at",
             "created_at",
         ]
         read_only_fields = fields

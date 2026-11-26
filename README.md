@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/sudipbera083/hcm-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/sudipbera083/hcm-intelligence/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Version-v0.1.0-emerald.svg)](#)
+[![Release](https://img.shields.io/badge/Version-v0.5.0-emerald.svg)](#)
 
 > **Important:** HCM Intelligence is **not** an HRMS or employee management application. It is an enterprise data quality, cross-system reconciliation, and integration intelligence platform built for HR technology startups and HR data engineering teams.
 
@@ -41,21 +41,27 @@ Provide HR technology startups and enterprise integration teams with a single, m
 - **Cross-System Reconciliation Engine**: Compares two `DataSource` instances across salary, department, employment status, effective date, email, and name; detects missing and duplicate records; runnable directly from the UI.
 - **Transparent 4-Pillar Data Quality Scoring**: Computes **Completeness (25%)**, **Validity (30%)**, **Uniqueness (20%)**, and **Consistency (25%)** plus an overall weighted score.
 - **AI Investigation & Deterministic Fallback**: Gathers real `ValidationResult`, `ReconciliationResult`, `IntegrationExecution`, and `Employee` evidence; integrates with Gemini API when `GEMINI_API_KEY` is set, and provides a deterministic evidence-based fallback when disabled.
-- **Execution Monitoring & Retries**: Tracks `IntegrationExecution` runs (`sync` and `retry`) with duration, processed/failed counts, retry count, and error messages.
-- **Real CSV Reporting**: Live CSV exports for Employee Records, Validation Results, Reconciliation Results, and Integration Executions.
+- **Execution Monitoring & Retries**: Tracks `IntegrationExecution` and Celery `BackgroundTaskRun` runs (`sync-async` and `retry`) with duration, processed/failed counts, retry count, and error messages.
+- **Scheduled Synchronization**: Configurable `SyncSchedule` (`MANUAL`, `HOURLY`, `DAILY`, `WEEKLY`) per data source with overlapping-job prevention.
+- **Outbound Webhook Engine**: HMAC-SHA256 signed webhook deliveries (`SYNC_COMPLETED`, `SYNC_FAILED`, `CRITICAL_VALIDATION_FAILURE`, `CRITICAL_RECONCILIATION_MISMATCH`, `AI_INVESTIGATION_COMPLETED`) with bounded retries and delivery history.
+- **Oracle Fusion HCM Connector & Extraction**: Credential-independent, read-only Oracle REST connector supporting paginated **Employee** and **Assignment** extraction (multiple assignments, `legal_employer`, effective dates) with `ORACLE_HCM_ALLOW_LIVE=false` safety gate and deterministic mocked REST pages (`mock_mode: true`).
+- **Idempotent Synchronization**: Tracks `records_extracted`, `records_created`, `records_updated`, `records_unchanged`, `records_failed`, and `duration_ms` without duplicating or auto-deleting missing records.
+- **Celery Background Processing & Optional Redis**: 7 tracked Celery tasks (`BackgroundTaskRun`) with retry policies, idempotency keys, and graceful `CELERY_TASK_ALWAYS_EAGER=True` fallback when Redis is unavailable locally.
+- **Real CSV & PDF Reporting**: Live CSV exports and ReportLab PDF reports (`executive-quality`, `reconciliation`, `validation`, `integration-health`, `ai-investigation`).
+- **Executive Analytics, Drift Detection, SLA & Risk Scoring**: Computes organization-scoped data quality analytics, integration reliability metrics, deterministic root-cause grouping, historical HR data drift (`OPEN`, `RECURRING`, `RESOLVED`), configurable `IntegrationSLAPolicy` compliance, and transparent 0–100 risk prioritization scores.
 
 ### Simulated Features
 - **Mock HRIS Connectors & Synthetic Dataset**: `MockHRISConnector` and `python manage.py seed_demo_data` provide realistic synthetic `@example.test` employee records, assignments, and intentional data anomalies for local development and testing.
 
 ### Features Requiring External Credentials
-- **Oracle Fusion HCM Connector**: Read-only connector (`OracleFusionHCMConnector`) reading `ORACLE_HCM_BASE_URL`, `ORACLE_HCM_USERNAME`, and `ORACLE_HCM_PASSWORD` from environment variables. Remains `UNCONFIGURED` until authorized credentials are supplied.
+- **Oracle Fusion HCM Connector**: Read-only connector (`OracleFusionHCMConnector`) reading `ORACLE_HCM_BASE_URL`, `ORACLE_HCM_USERNAME`, and `ORACLE_HCM_PASSWORD` from environment variables with an explicit `ORACLE_HCM_ALLOW_LIVE=false` safety gate. Supports mocked paginated REST responses (`config_json={"mock_mode": true}`) for development and testing.
 - **Gemini AI Synthesis**: Requires `GEMINI_API_KEY` in the environment; otherwise uses the built-in deterministic evidence analyzer.
 - **PostgreSQL Database**: Supported via `DB_ENGINE=postgresql`; defaults to SQLite for zero-config local development and CI.
 
-### Incomplete / Roadmap Features (Phase 3)
-- Celery + Redis background task queue for scheduled syncs and scans.
-- Full record ingestion mapping for live `GenericRESTConnector` and `OracleFusionHCMConnector` endpoints.
-- PDF report generation and webhook/email alerting.
+### Incomplete / Roadmap Features (Phase 6)
+- **Live Oracle Fusion HCM Verification**: Connector is implemented and tested against mocked Oracle REST pages; live authentication remains gated (`ORACLE_HCM_ALLOW_LIVE=false`) until authorized sandbox credentials are confirmed safe to use.
+- **Live Gemini & Distributed Redis/Celery Worker Verification**: Verified via mocked HTTP and Celery eager mode; live Gemini API calls and a distributed Redis + Celery Beat worker process remain to be verified in staging/production.
+- **Generic REST Ingestion & Docker Compose**: Full record ingestion mapping for `GenericRESTConnector` and production Docker Compose manifests.
 
 ---
 
@@ -73,7 +79,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full system topology an
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Backend** | Python 3.12+, Django, Django REST Framework, SimpleJWT, django-filter, drf-spectacular |
+| **Backend** | Python 3.12+, Django, Django REST Framework, SimpleJWT, Celery, Redis, ReportLab, drf-spectacular |
 | **Frontend** | React, TypeScript, Vite, Tailwind CSS, Recharts, Lucide React, Axios |
 | **Database** | PostgreSQL (production), SQLite (local dev & CI) |
 | **AI** | Google Gemini API (optional, via `GEMINI_API_KEY`) + Deterministic Evidence Analyzer |
