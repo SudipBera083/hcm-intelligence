@@ -70,6 +70,67 @@ class MockHRISConnector(BaseConnector):
             details={"mode": "mock", "latency_ms": 12},
         )
 
+    def extract_records(self, data_source: DataSource) -> ExtractionResult:
+        cfg = data_source.config_json or {}
+        raw_employees = cfg.get("mock_employees")
+        if not raw_employees:
+            return ExtractionResult(success=True, mode="no-op")
+
+        normalized: list[dict[str, Any]] = []
+        for idx, rec in enumerate(raw_employees, start=1):
+            hire_date = rec.get("hire_date")
+            if isinstance(hire_date, str) and hire_date:
+                hire_date = date.fromisoformat(hire_date)
+            else:
+                hire_date = None
+
+            effective_date = rec.get("effective_date")
+            if isinstance(effective_date, str) and effective_date:
+                effective_date = date.fromisoformat(effective_date)
+            else:
+                effective_date = None
+
+            salary_raw = rec.get("salary_amount")
+            salary_amount = (
+                Decimal(str(salary_raw)) if salary_raw not in (None, "") else None
+            )
+
+            first_name = str(rec.get("first_name", ""))
+            last_name = str(rec.get("last_name", ""))
+            full_name = str(
+                rec.get("full_name") or f"{first_name} {last_name}".strip()
+            )
+            normalized.append(
+                {
+                    "external_record_id": str(
+                        rec.get("external_record_id") or f"MOCK-{idx}"
+                    ),
+                    "employee_number": str(
+                        rec.get("employee_number") or f"EMP-MOCK-{idx}"
+                    ),
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "full_name": full_name,
+                    "email": str(rec.get("email", "")),
+                    "employment_status": str(
+                        rec.get("employment_status", "ACTIVE")
+                    ),
+                    "hire_date": hire_date,
+                    "effective_date": effective_date,
+                    "department": str(rec.get("department", "")),
+                    "salary_amount": salary_amount,
+                    "salary_currency": str(rec.get("salary_currency", "USD")),
+                }
+            )
+
+        return ExtractionResult(
+            success=True,
+            employees=normalized,
+            assignments=[],
+            pages_fetched=1,
+            mode="mock_hris",
+        )
+
 
 class GenericRESTConnector(BaseConnector):
     """Generic read-only REST API connector."""

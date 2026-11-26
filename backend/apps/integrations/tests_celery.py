@@ -361,6 +361,47 @@ class CeleryTaskVerificationTests(TestCase):
         self.assertEqual(task_run.result_json["report_type"], "EXECUTIVE_SUMMARY")
         self.assertEqual(task_run.result_json["byte_size"], len(b"%PDF-1.4 mocked"))
 
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+    def test_mock_hris_with_synthetic_payload_syncs_employees(self):
+        ds_payload = DataSource.objects.create(
+            organization=self.org_a,
+            name="Mock HRIS Payload",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+            config_json={
+                "mock_employees": [
+                    {
+                        "external_record_id": "MOCK-EXT-1",
+                        "employee_number": "MOCK-EMP-1",
+                        "first_name": "Jane",
+                        "last_name": "Doe",
+                        "email": "jane.doe@example.com",
+                        "department": "People Ops",
+                        "salary_amount": "95000.00",
+                    }
+                ]
+            },
+        )
+        task_run, created = dispatch_background_task(
+            task_sync_data_source,
+            self.org_a,
+            task_name="sync_data_source",
+            idempotency_key="mock-hris:payload",
+            data_source_id=str(ds_payload.id),
+        )
+        self.assertTrue(created)
+        task_run.refresh_from_db()
+        self.assertEqual(task_run.status, BackgroundTaskRun.Status.COMPLETED)
+        self.assertGreaterEqual(task_run.result_json.get("records_extracted", 0), 1)
+        self.assertGreaterEqual(task_run.result_json.get("records_created", 0), 1)
+        self.assertEqual(
+            Employee.objects.filter(organization=self.org_a, data_source=ds_payload).count(),
+            1,
+        )
+        self.assertEqual(
+            Employee.objects.filter(organization=self.org_b, data_source=ds_payload).count(),
+            0,
+        )
+
 
 class CeleryRedisBrokerIntegrationTests(TestCase):
     """Integration test that dispatches a task to a live Redis broker when available."""

@@ -106,11 +106,47 @@ def main() -> None:
             organization=org_a,
             name=f"Cloud Mock HRIS A {suffix}",
             source_type=DataSource.SourceType.MOCK_HRIS,
+            config_json={
+                "mock_employees": [
+                    {
+                        "external_record_id": f"CLOUD-EXT-A-{suffix}",
+                        "employee_number": f"CLOUD-EMP-A-{suffix}",
+                        "first_name": "Alice",
+                        "last_name": "Cloud",
+                        "full_name": "Alice Cloud",
+                        "email": f"alice.cloud.{suffix}@example.com",
+                        "employment_status": "ACTIVE",
+                        "hire_date": "2024-01-15",
+                        "effective_date": "2024-01-15",
+                        "department": "Engineering",
+                        "salary_amount": "125000.00",
+                        "salary_currency": "USD",
+                    }
+                ]
+            },
         )
         ds_b = DataSource.objects.create(
             organization=org_b,
             name=f"Cloud Mock HRIS B {suffix}",
             source_type=DataSource.SourceType.MOCK_HRIS,
+            config_json={
+                "mock_employees": [
+                    {
+                        "external_record_id": f"CLOUD-EXT-B-{suffix}",
+                        "employee_number": f"CLOUD-EMP-B-{suffix}",
+                        "first_name": "Bob",
+                        "last_name": "Cloud",
+                        "full_name": "Bob Cloud",
+                        "email": f"bob.cloud.{suffix}@example.com",
+                        "employment_status": "ACTIVE",
+                        "hire_date": "2024-02-01",
+                        "effective_date": "2024-02-01",
+                        "department": "Finance",
+                        "salary_amount": "115000.00",
+                        "salary_currency": "USD",
+                    }
+                ]
+            },
         )
 
         # ------------------------------------------------------------------
@@ -128,7 +164,10 @@ def main() -> None:
         assert finished.status == BackgroundTaskRun.Status.COMPLETED, f"Task failed: {finished.error_message}"
         assert finished.started_at is not None and finished.completed_at is not None
         assert finished.duration_ms >= 1
+        assert finished.result_json.get("records_extracted", 0) >= 1, f"Expected >=1 extracted: {finished.result_json}"
+        assert finished.result_json.get("records_created", 0) >= 1, f"Expected >=1 created: {finished.result_json}"
         assert Employee.objects.filter(organization=org_a, data_source=ds_a).count() >= 1
+        assert Employee.objects.filter(organization=org_b, data_source=ds_a).count() == 0
         print(f"[PASS] 4. Real async task COMPLETED in {finished.duration_ms}ms (id={finished.id})")
 
         # ------------------------------------------------------------------
