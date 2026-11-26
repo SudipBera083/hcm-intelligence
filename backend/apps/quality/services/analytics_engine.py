@@ -74,40 +74,45 @@ def sync_drift_from_reconciliation(job: ReconciliationJob) -> dict[str, int]:
     results = list(ReconciliationResult.objects.filter(job=job))
 
     active_keys: set[tuple[str, str]] = set()
-    created_count = 0
-    recurring_count = 0
-    resolved_count = 0
+    existing_map: dict[tuple[str, str], DataDriftRecord] = {
+        (d.employee_identifier, d.affected_field): d
+        for d in DataDriftRecord.objects.filter(
+            organization=org, source_a=job.source_a, source_b=job.source_b
+        )
+    }
+
+    to_create: list[DataDriftRecord] = []
+    to_update: list[DataDriftRecord] = []
+    seen_create_keys: set[tuple[str, str]] = set()
+    seen_update_ids: set[Any] = set()
 
     for res in results:
         field_name = res.field_name or "employee_number"
         key = (res.employee_identifier, field_name)
         active_keys.add(key)
 
-        drift = DataDriftRecord.objects.filter(
-            organization=org,
-            source_a=job.source_a,
-            source_b=job.source_b,
-            employee_identifier=res.employee_identifier,
-            affected_field=field_name,
-        ).first()
-
+        drift = existing_map.get(key)
         if drift is None:
-            DataDriftRecord.objects.create(
-                organization=org,
-                source_a=job.source_a,
-                source_b=job.source_b,
-                employee_identifier=res.employee_identifier,
-                affected_field=field_name,
-                mismatch_type=res.mismatch_type,
-                first_detected_at=now,
-                last_detected_at=now,
-                occurrence_count=1,
-                status=DataDriftRecord.Status.OPEN,
-                severity=res.severity,
-                latest_source_a_value=res.source_a_value,
-                latest_source_b_value=res.source_b_value,
+            if key in seen_create_keys:
+                continue
+            seen_create_keys.add(key)
+            to_create.append(
+                DataDriftRecord(
+                    organization=org,
+                    source_a=job.source_a,
+                    source_b=job.source_b,
+                    employee_identifier=res.employee_identifier,
+                    affected_field=field_name,
+                    mismatch_type=res.mismatch_type,
+                    first_detected_at=now,
+                    last_detected_at=now,
+                    occurrence_count=1,
+                    status=DataDriftRecord.Status.OPEN,
+                    severity=res.severity,
+                    latest_source_a_value=res.source_a_value,
+                    latest_source_b_value=res.source_b_value,
+                )
             )
-            created_count += 1
         else:
             drift.occurrence_count += 1
             drift.last_detected_at = now
@@ -121,26 +126,47 @@ def sync_drift_from_reconciliation(job: ReconciliationJob) -> dict[str, int]:
                 if drift.occurrence_count >= 2
                 else DataDriftRecord.Status.OPEN
             )
-            drift.save()
-            recurring_count += 1
+            if drift.id not in seen_update_ids:
+                seen_update_ids.add(drift.id)
+                to_update.append(drift)
+
+    if to_create:
+        DataDriftRecord.objects.bulk_create(to_create, batch_size=1000)
+    if to_update:
+        DataDriftRecord.objects.bulk_update(
+            to_update,
+            fields=[
+                "occurrence_count",
+                "last_detected_at",
+                "resolved_at",
+                "mismatch_type",
+                "severity",
+                "latest_source_a_value",
+                "latest_source_b_value",
+                "status",
+                "updated_at",
+            ],
+            batch_size=1000,
+        )
 
     # Mark previously OPEN/RECURRING drift records for this source pair as RESOLVED if absent now
-    prior_open = DataDriftRecord.objects.filter(
-        organization=org,
-        source_a=job.source_a,
-        source_b=job.source_b,
-        status__in=[DataDriftRecord.Status.OPEN, DataDriftRecord.Status.RECURRING],
-    )
-    for drift in prior_open:
-        if (drift.employee_identifier, drift.affected_field) not in active_keys:
-            drift.status = DataDriftRecord.Status.RESOLVED
-            drift.resolved_at = now
-            drift.save(update_fields=["status", "resolved_at", "updated_at"])
-            resolved_count += 1
+    to_resolve_ids = [
+        d.id
+        for key, d in existing_map.items()
+        if d.status in (DataDriftRecord.Status.OPEN, DataDriftRecord.Status.RECURRING)
+        and key not in active_keys
+    ]
+    resolved_count = 0
+    if to_resolve_ids:
+        resolved_count = DataDriftRecord.objects.filter(id__in=to_resolve_ids).update(
+            status=DataDriftRecord.Status.RESOLVED,
+            resolved_at=now,
+            updated_at=now,
+        )
 
     return {
-        "created": created_count,
-        "recurring": recurring_count,
+        "created": len(to_create),
+        "recurring": len(to_update),
         "resolved": resolved_count,
     }
 

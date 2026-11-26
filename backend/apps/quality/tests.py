@@ -545,3 +545,61 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
             format="json",
         )
         self.assertEqual(rbac_res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_cross_tenant_employee_idor_and_sla_fk_idor_blocked(self):
+        other_src = DataSource.objects.create(
+            organization=self.other_org, name="Other Src",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+        )
+        other_emp = Employee.objects.create(
+            organization=self.other_org, data_source=other_src,
+            external_record_id="O-99", employee_number="E-OTHER-99",
+            full_name="Secret Employee",
+        )
+        # Org A cannot retrieve Org B's employee by UUID
+        emp_res = self.client.get(reverse("employee-detail", args=[other_emp.id]))
+        self.assertEqual(emp_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Org A admin cannot attach Org B's DataSource to an SLA policy
+        sla_res = self.client.post(
+            reverse("slapolicy-list"),
+            {"data_source": str(other_src.id), "max_duration_ms": 500},
+            format="json",
+        )
+        self.assertEqual(sla_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Org A PDF report never leaks Org B's name
+        pdf_res = self.client.get(reverse("report-pdf-export", args=["executive-quality"]))
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        self.assertNotIn(b"Other Analytics", pdf_res.content)
+
+    def test_sql_quality_score_consistency_on_mixed_dataset(self):
+        # 2 employees x 6 required fields = 12 cells.
+        # Emp 1 has all 6 populated (6/6). Emp 2 has 4 populated (missing hire_date, salary_amount) (4/6).
+        # Completeness = 10 / 12 = 83.3%
+        e1 = Employee.objects.create(
+            organization=self.org, data_source=self.src_a, external_record_id="S-1",
+            employee_number="E-S1", full_name="One", email="one@example.test",
+            department="Eng", hire_date=date(2023, 1, 1), salary_amount=Decimal("100000"),
+        )
+        e2 = Employee.objects.create(
+            organization=self.org, data_source=self.src_a, external_record_id="S-2",
+            employee_number="E-S2", full_name="Two", email="bad",
+            department="Eng", hire_date=None, salary_amount=None,
+        )
+        rule_fmt = ValidationRule.objects.create(
+            organization=self.org, rule_code="VAL-004", name="Email",
+            category=ValidationRule.Category.FORMAT, severity=ValidationRule.Severity.MEDIUM,
+            target_field="email",
+        )
+        ValidationResult.objects.create(
+            organization=self.org, data_source=self.src_a, employee=e2, rule=rule_fmt,
+            employee_identifier="E-S2", severity="MEDIUM", error_description="Bad email",
+        )
+        scores = calculate_quality_scores(self.org)
+        self.assertEqual(scores["completeness"], 83.3)
+        self.assertEqual(scores["validity"], 50.0)
+        self.assertEqual(scores["uniqueness"], 100.0)
+        self.assertEqual(scores["consistency"], 100.0)
+        expected_overall = round(83.3 * 0.25 + 50.0 * 0.30 + 100.0 * 0.20 + 100.0 * 0.25, 1)
+        self.assertEqual(scores["overall_score"], expected_overall)

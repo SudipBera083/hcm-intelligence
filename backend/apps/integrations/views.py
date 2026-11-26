@@ -1,6 +1,6 @@
 import secrets
 
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, Prefetch, Sum
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -8,7 +8,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.mixins import OrganizationScopedMixin
-from apps.accounts.permissions import IsOrganizationAdminOrReadOnly
+from apps.accounts.permissions import (
+    IsAnalystOrAdminOrReadOnly,
+    IsOrganizationAdminOrReadOnly,
+)
 from apps.employees.models import Employee
 from apps.quality.models import ReconciliationResult, ValidationResult, ValidationRule
 
@@ -32,6 +35,7 @@ from .serializers import (
     WebhookEndpointSerializer,
 )
 from .tasks import (
+    check_celery_workers_health,
     check_redis_health,
     compute_next_run,
     dispatch_background_task,
@@ -46,6 +50,7 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     queryset = DataSource.objects.all()
     serializer_class = DataSourceSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     filterset_fields = ["source_type", "connection_status", "is_active"]
     search_fields = ["name", "base_url"]
 
@@ -53,6 +58,13 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         return (
             super()
             .get_queryset()
+            .prefetch_related(
+                Prefetch(
+                    "executions",
+                    queryset=IntegrationExecution.objects.order_by("-created_at"),
+                    to_attr="_prefetched_executions",
+                )
+            )
             .annotate(employee_count=Count("employees", distinct=True))
             .order_by("name", "id")
         )
@@ -279,6 +291,7 @@ class SyncScheduleViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     queryset = SyncSchedule.objects.select_related("data_source").all()
     serializer_class = SyncScheduleSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     filterset_fields = ["frequency", "is_enabled"]
 
     def perform_create(self, serializer):
@@ -375,10 +388,9 @@ class MonitoringSummaryView(APIView):
         tasks = BackgroundTaskRun.objects.filter(organization=org)
         execs = IntegrationExecution.objects.filter(organization=org)
 
-        running_tasks = tasks.filter(
-            status__in=[BackgroundTaskRun.Status.RUNNING, BackgroundTaskRun.Status.RETRYING]
-        ).count()
-        pending_jobs = tasks.filter(status=BackgroundTaskRun.Status.PENDING).count()
+        running_tasks = tasks.filter(status=BackgroundTaskRun.Status.RUNNING).count()
+        retrying_tasks = tasks.filter(status=BackgroundTaskRun.Status.RETRYING).count()
+        pending_tasks = tasks.filter(status=BackgroundTaskRun.Status.PENDING).count()
         completed_tasks = tasks.filter(status=BackgroundTaskRun.Status.COMPLETED).count()
         failed_tasks = tasks.filter(status=BackgroundTaskRun.Status.FAILED).count()
 
@@ -407,10 +419,15 @@ class MonitoringSummaryView(APIView):
             severity=ValidationRule.Severity.CRITICAL,
         ).count()
 
+        redis_health = check_redis_health()
+        worker_health = check_celery_workers_health()
+
         return Response(
             {
+                "pending_tasks": pending_tasks,
+                "pending_jobs": pending_tasks,
                 "running_tasks": running_tasks,
-                "pending_jobs": pending_jobs,
+                "retrying_tasks": retrying_tasks,
                 "completed_tasks": completed_tasks,
                 "failed_tasks": failed_tasks,
                 "total_retries": total_retries,
@@ -422,6 +439,9 @@ class MonitoringSummaryView(APIView):
                 if last_ok
                 else None,
                 "critical_alerts": critical_validations + critical_mismatches,
-                "redis_status": check_redis_health(),
+                "active_workers": worker_health["active_workers"],
+                "worker_status": worker_health,
+                "redis_available": bool(redis_health.get("available")),
+                "redis_status": redis_health,
             }
         )

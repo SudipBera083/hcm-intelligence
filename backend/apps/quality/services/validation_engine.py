@@ -177,7 +177,7 @@ def run_validation_scan(
                     )
                 )
 
-    ValidationResult.objects.bulk_create(results_to_create)
+    ValidationResult.objects.bulk_create(results_to_create, batch_size=1000)
 
     by_severity = defaultdict(int)
     for r in results_to_create:

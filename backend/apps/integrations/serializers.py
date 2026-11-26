@@ -72,7 +72,8 @@ class DataSourceSerializer(serializers.ModelSerializer):
         return "live"
 
     def get_last_execution(self, obj: DataSource):
-        latest = obj.executions.order_by("-created_at").first()
+        prefetched = getattr(obj, "_prefetched_executions", None)
+        latest = prefetched[0] if prefetched else obj.executions.order_by("-created_at").first()
         if not latest:
             return None
         return {
@@ -196,6 +197,15 @@ class SyncScheduleSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "last_run_at", "next_run_at", "created_at", "updated_at"]
+
+    def validate_data_source(self, value: DataSource) -> DataSource:
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.organization_id != request.user.organization_id:
+                raise serializers.ValidationError(
+                    "DataSource does not belong to your organization."
+                )
+        return value
 
 
 class WebhookEndpointSerializer(serializers.ModelSerializer):

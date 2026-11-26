@@ -1,9 +1,13 @@
 """
-Outbound Webhook Engine (Day 4).
+Outbound Webhook Engine (Day 4 + Day 7 SSRF Hardening).
 
 - HMAC-SHA256 payload signing and constant-time verification.
+- Strict SSRF validation: blocks localhost, .internal/.local hostnames,
+  IPv4/IPv6 private, loopback, link-local, unspecified, reserved, multicast,
+  and IPv4-mapped IPv6 addresses.
+- Re-validates destination immediately before delivery (mitigating TOCTOU)
+  and disables HTTP redirects (allow_redirects=False).
 - Timeout handling and retry tracking via WebhookDelivery.
-- Strict organization isolation and PII/credential-free summary payloads.
 """
 
 import hashlib
@@ -44,54 +48,79 @@ def verify_hmac_signature(secret: str, payload_bytes: bytes, signature: str) -> 
     return hmac.compare_digest(expected, signature or "")
 
 
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Check if an IPv4/IPv6 address (including IPv4-mapped IPv6) is unsafe for outbound webhooks."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+        if _is_forbidden_ip(ip_obj.ipv4_mapped):
+            return True
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
 def validate_webhook_url(url: str) -> str:
-    """Validate webhook URL against SSRF (private/loopback/link-local) and scheme rules."""
+    """Validate webhook URL against SSRF (IPv4/IPv6 private/loopback/link-local/metadata) and scheme rules."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Webhook URL must use http or https.")
+    if parsed.username or parsed.password:
+        raise ValueError("Webhook URL must not contain embedded credentials.")
     if not getattr(settings, "DEBUG", True) and parsed.scheme != "https":
         raise ValueError("Webhook URL must use https in production.")
 
-    hostname = (parsed.hostname or "").strip().lower()
-    if not hostname or hostname in ("localhost", "127.0.0.1", "::1") or hostname.endswith(".local"):
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    # Strip IPv6 zone identifier if present (e.g., fe80::1%eth0)
+    hostname_no_zone = hostname.split("%")[0]
+
+    if (
+        not hostname_no_zone
+        or hostname_no_zone in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal")
+        or hostname_no_zone.endswith(".local")
+        or hostname_no_zone.endswith(".internal")
+    ):
         raise ValueError("Webhook URL cannot target localhost or internal hostnames.")
 
-    # Direct IP literal check
+    # Direct IP literal check (IPv4 and IPv6)
     try:
-        ip_obj = ipaddress.ip_address(hostname)
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_reserved
-            or ip_obj.is_multicast
-        ):
-            raise ValueError("Webhook URL cannot target private or loopback IP addresses.")
+        ip_obj = ipaddress.ip_address(hostname_no_zone)
+        if _is_forbidden_ip(ip_obj):
+            raise ValueError("Webhook URL cannot target private, loopback, or reserved IP addresses.")
+        return url
     except ValueError as exc:
         if "Webhook URL cannot" in str(exc):
             raise
-        # Hostname: resolve if possible and check returned IPs
-        try:
-            for info in socket.getaddrinfo(hostname, None):
-                resolved_ip = ipaddress.ip_address(info[4][0])
-                if (
-                    resolved_ip.is_private
-                    or resolved_ip.is_loopback
-                    or resolved_ip.is_link_local
-                    or resolved_ip.is_reserved
-                ):
-                    raise ValueError(
-                        "Webhook hostname resolves to a private or loopback IP address."
-                    )
-        except socket.gaierror:
-            pass
+
+    # Hostname: resolve DNS if available and check all returned A/AAAA records
+    try:
+        for info in socket.getaddrinfo(hostname_no_zone, None):
+            raw_ip = info[4][0].split("%")[0]
+            resolved_ip = ipaddress.ip_address(raw_ip)
+            if _is_forbidden_ip(resolved_ip):
+                raise ValueError(
+                    "Webhook hostname resolves to a private, loopback, or reserved IP address."
+                )
+    except socket.gaierror:
+        pass
 
     return url
 
 
 def deliver_webhook(delivery: WebhookDelivery, max_attempts: int = 3) -> WebhookDelivery:
-    """Attempt webhook HTTP POST delivery with timeout and bounded retries."""
+    """Attempt webhook HTTP POST delivery with SSRF re-check, no redirects, timeout, and retries."""
     endpoint = delivery.endpoint
+    try:
+        validate_webhook_url(endpoint.url)
+    except ValueError as exc:
+        delivery.status = WebhookDelivery.Status.FAILED
+        delivery.error_message = f"SSRF validation blocked delivery: {exc}"
+        delivery.save()
+        return delivery
+
     body_bytes = json.dumps(delivery.payload_json, separators=(",", ":"), default=str).encode(
         "utf-8"
     )
@@ -119,16 +148,20 @@ def deliver_webhook(delivery: WebhookDelivery, max_attempts: int = 3) -> Webhook
                 data=body_bytes,
                 headers=headers,
                 timeout=endpoint.timeout_seconds or 5,
+                allow_redirects=False,
             )
             last_status = resp.status_code
-            if 200 <= resp.status_code < 300:
+            if 300 <= resp.status_code < 400:
+                last_error = f"Redirect response (HTTP {resp.status_code}) blocked for SSRF protection."
+            elif 200 <= resp.status_code < 300:
                 delivery.status = WebhookDelivery.Status.DELIVERED
                 delivery.http_status = resp.status_code
                 delivery.error_message = ""
                 delivery.delivered_at = timezone.now()
                 delivery.save()
                 return delivery
-            last_error = f"Endpoint returned HTTP {resp.status_code}."
+            else:
+                last_error = f"Endpoint returned HTTP {resp.status_code}."
         except requests.RequestException as exc:
             last_error = f"Delivery error: {exc.__class__.__name__}"
 

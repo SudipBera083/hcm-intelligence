@@ -1,0 +1,123 @@
+name: Infrastructure Integration (PostgreSQL + Redis + Celery)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  DJANGO_SECRET_KEY: ci-infra-test-secret-key-not-for-production
+  DJANGO_DEBUG: "True"
+  DB_ENGINE: postgresql
+  POSTGRES_DB: hcm_intelligence_ci
+  POSTGRES_USER: hcm_ci_user
+  POSTGRES_PASSWORD: ci_test_only_password_not_prod
+  POSTGRES_HOST: 127.0.0.1
+  POSTGRES_PORT: "5432"
+  CELERY_BROKER_URL: redis://127.0.0.1:6379/0
+  CELERY_RESULT_BACKEND: redis://127.0.0.1:6379/0
+  CELERY_TASK_ALWAYS_EAGER: "False"
+  CELERY_BEAT_POLL_SECONDS: "3"
+  ORACLE_HCM_ALLOW_LIVE: "false"
+  GEMINI_API_KEY: ""
+
+jobs:
+  infrastructure-integration:
+    name: PostgreSQL 16 + Redis 7 + Celery Worker & Beat
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: hcm_intelligence_ci
+          POSTGRES_USER: hcm_ci_user
+          POSTGRES_PASSWORD: ci_test_only_password_not_prod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hcm_ci_user -d hcm_intelligence_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies and PostgreSQL driver
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "psycopg[binary]>=3.2,<4.0"
+
+      - name: Verify PostgreSQL checks and migrations
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py migrate --noinput
+          python scripts/verify_postgres.py
+
+      - name: Run full Django test suite against PostgreSQL and Redis
+        run: python manage.py test
+
+      - name: Verify live Celery Workers, Celery Beat, and Multi-Worker Concurrency
+        run: |
+          set -euo pipefail
+          python -c "import redis; redis.Redis(host='127.0.0.1', port=6379, db=0).flushdb()"
+          celery -A config worker -n worker1@%h --loglevel=info --concurrency=2 > /tmp/celery_worker1.log 2>&1 &
+          W1_PID=$!
+          celery -A config worker -n worker2@%h --loglevel=info --concurrency=2 > /tmp/celery_worker2.log 2>&1 &
+          W2_PID=$!
+          celery -A config beat --loglevel=info -s /tmp/celerybeat-schedule > /tmp/celery_beat.log 2>&1 &
+          BEAT_PID=$!
+
+          cleanup() {
+            kill "$BEAT_PID" "$W1_PID" "$W2_PID" 2>/dev/null || true
+            wait "$BEAT_PID" "$W1_PID" "$W2_PID" 2>/dev/null || true
+            echo "=== Celery Worker 1 Tail ==="
+            tail -n 30 /tmp/celery_worker1.log || true
+            echo "=== Celery Worker 2 Tail ==="
+            tail -n 30 /tmp/celery_worker2.log || true
+            echo "=== Celery Beat Tail ==="
+            tail -n 30 /tmp/celery_beat.log || true
+          }
+          trap cleanup EXIT
+
+          WORKERS_READY=0
+          for i in $(seq 1 20); do
+            if celery -A config inspect ping -t 2 >/dev/null 2>&1; then
+              echo "Celery workers responded to ping."
+              WORKERS_READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$WORKERS_READY" -ne 1 ]; then
+            echo "ERROR: Celery workers failed to respond to ping within 20s."
+            exit 1
+          fi
+
+          python scripts/verify_cloud_infrastructure.py

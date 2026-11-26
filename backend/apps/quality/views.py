@@ -9,7 +9,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.mixins import OrganizationScopedMixin
-from apps.accounts.permissions import IsOrganizationAdminOrReadOnly
+from apps.accounts.permissions import (
+    IsAnalystOrAdminOrReadOnly,
+    IsOrganizationAdminOrReadOnly,
+)
 from apps.employees.models import Employee
 from apps.integrations.models import AuditLog, DataSource, IntegrationExecution
 
@@ -48,6 +51,7 @@ from .services.validation_engine import run_validation_scan
 class ValidationRuleViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     queryset = ValidationRule.objects.all()
     serializer_class = ValidationRuleSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     filterset_fields = ["category", "severity", "is_active"]
     search_fields = ["rule_code", "name", "target_field"]
 
@@ -263,13 +267,17 @@ class DashboardSummaryView(APIView):
             for mtype, count in mismatch_counts.items()
         ]
 
+        latest_exec_by_source = {}
+        for ex in (
+            IntegrationExecution.objects.filter(organization=org)
+            .order_by("data_source_id", "-created_at")
+        ):
+            if ex.data_source_id not in latest_exec_by_source:
+                latest_exec_by_source[ex.data_source_id] = ex
+
         integration_health = []
         for src in sources:
-            latest_exec = (
-                IntegrationExecution.objects.filter(data_source=src)
-                .order_by("-created_at")
-                .first()
-            )
+            latest_exec = latest_exec_by_source.get(src.id)
             integration_health.append(
                 {
                     "id": str(src.id),
@@ -346,7 +354,11 @@ class ReportExportView(APIView):
                 "Department", "Employment Status", "Hire Date", "Effective Date",
                 "Salary", "Currency", "Data Source",
             ])
-            for e in Employee.objects.filter(organization=org).select_related("data_source"):
+            for e in (
+                Employee.objects.filter(organization=org)
+                .select_related("data_source")
+                .iterator(chunk_size=1000)
+            ):
                 writer.writerow([
                     e.external_record_id, e.employee_number, e.full_name, e.email,
                     e.department, e.employment_status, e.hire_date or "",

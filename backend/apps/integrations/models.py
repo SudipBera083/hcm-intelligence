@@ -161,6 +161,8 @@ class BackgroundTaskRun(TimeStampedUUIDModel):
     duration_ms = models.PositiveIntegerField(default=0)
     result_json = models.JSONField(default=dict, blank=True)
     error_message = models.TextField(blank=True, default="")
+    recovered_at = models.DateTimeField(null=True, blank=True)
+    recovery_reason = models.TextField(blank=True, default="")
     triggered_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -174,6 +176,14 @@ class BackgroundTaskRun(TimeStampedUUIDModel):
         indexes = [
             models.Index(fields=["organization", "status"]),
             models.Index(fields=["organization", "idempotency_key"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "idempotency_key"],
+                condition=models.Q(status__in=["PENDING", "RUNNING", "RETRYING"])
+                & ~models.Q(idempotency_key=""),
+                name="uniq_active_task_idempotency_per_org",
+            ),
         ]
 
     def __str__(self) -> str:

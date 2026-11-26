@@ -161,7 +161,7 @@ def run_reconciliation(
         else:
             matched_clean += 1
 
-    ReconciliationResult.objects.bulk_create(results_to_create)
+    ReconciliationResult.objects.bulk_create(results_to_create, batch_size=1000)
 
     job.status = ReconciliationJob.Status.COMPLETED
     job.completed_at = timezone.now()

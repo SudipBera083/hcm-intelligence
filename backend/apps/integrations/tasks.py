@@ -11,8 +11,11 @@ from datetime import timedelta
 from typing import Any
 
 import redis
-from celery import shared_task
+from celery import current_app, shared_task
 from django.conf import settings
+from django.core.cache import cache
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.employees.models import Employee
@@ -28,10 +31,26 @@ from .models import (
 from .webhooks import dispatch_webhook_event
 
 
+ACTIVE_TASK_STATUSES = (
+    BackgroundTaskRun.Status.PENDING,
+    BackgroundTaskRun.Status.RUNNING,
+    BackgroundTaskRun.Status.RETRYING,
+)
+
+WORKER_HEALTH_CACHE_KEY = "hcm:monitoring:celery_workers"
+WORKER_HEALTH_CACHE_TTL_SECONDS = 10
+
+
 def check_redis_health() -> dict[str, Any]:
     """Check whether Redis broker is reachable without exposing URL credentials."""
     broker_url = getattr(settings, "CELERY_BROKER_URL", "")
     eager = bool(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", True))
+    if eager:
+        return {
+            "available": False,
+            "eager_mode": True,
+            "error": "",
+        }
     if not broker_url:
         return {
             "available": False,
@@ -39,7 +58,9 @@ def check_redis_health() -> dict[str, Any]:
             "error": "CELERY_BROKER_URL is not configured.",
         }
     try:
-        client = redis.Redis.from_url(broker_url, socket_connect_timeout=1)
+        client = redis.Redis.from_url(
+            broker_url, socket_connect_timeout=0.3, socket_timeout=0.3
+        )
         client.ping()
         return {"available": True, "eager_mode": eager, "error": ""}
     except Exception as exc:
@@ -48,6 +69,60 @@ def check_redis_health() -> dict[str, Any]:
             "eager_mode": eager,
             "error": f"Redis unavailable ({exc.__class__.__name__}). Set CELERY_TASK_ALWAYS_EAGER=True for local eager execution.",
         }
+
+
+def check_celery_workers_health(timeout: float = 0.5) -> dict[str, Any]:
+    """
+    Inspect live Celery workers with short timeout and brief caching.
+    Never claims distributed workers are verified in eager mode or when Redis is offline.
+    """
+    eager = bool(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", True))
+    if eager:
+        return {
+            "available": False,
+            "active_workers": 0,
+            "eager_mode": True,
+            "verified": False,
+            "note": "Eager mode enabled; distributed workers are not verified.",
+        }
+
+    cached = cache.get(WORKER_HEALTH_CACHE_KEY)
+    if cached is not None:
+        return cached
+
+    redis_health = check_redis_health()
+    if not redis_health.get("available"):
+        result = {
+            "available": False,
+            "active_workers": 0,
+            "eager_mode": False,
+            "verified": False,
+            "note": "Redis broker unavailable; worker inspection skipped.",
+        }
+        cache.set(WORKER_HEALTH_CACHE_KEY, result, WORKER_HEALTH_CACHE_TTL_SECONDS)
+        return result
+
+    try:
+        responses = current_app.control.inspect(timeout=timeout).ping() or {}
+        active_count = len(responses)
+        result = {
+            "available": active_count > 0,
+            "active_workers": active_count,
+            "eager_mode": False,
+            "verified": True,
+            "note": "" if active_count > 0 else "No active Celery workers responded to ping.",
+        }
+    except Exception as exc:
+        result = {
+            "available": False,
+            "active_workers": 0,
+            "eager_mode": False,
+            "verified": False,
+            "note": f"Worker inspection failed ({exc.__class__.__name__}).",
+        }
+
+    cache.set(WORKER_HEALTH_CACHE_KEY, result, WORKER_HEALTH_CACHE_TTL_SECONDS)
+    return result
 
 
 def dispatch_background_task(
@@ -59,29 +134,43 @@ def dispatch_background_task(
     **kwargs,
 ) -> tuple[BackgroundTaskRun, bool]:
     """
-    Dispatch a Celery task with duplicate/overlapping-job prevention.
+    Transaction-safe Celery task dispatcher with DB-enforced active idempotency.
     Returns (BackgroundTaskRun, created_new: bool).
     """
-    existing = BackgroundTaskRun.objects.filter(
-        organization=organization,
-        idempotency_key=idempotency_key,
-        status__in=[
-            BackgroundTaskRun.Status.PENDING,
-            BackgroundTaskRun.Status.RUNNING,
-            BackgroundTaskRun.Status.RETRYING,
-        ],
-    ).first()
-    if existing:
-        return existing, False
+    with transaction.atomic():
+        if idempotency_key:
+            existing = (
+                BackgroundTaskRun.objects.select_for_update()
+                .filter(
+                    organization=organization,
+                    idempotency_key=idempotency_key,
+                    status__in=ACTIVE_TASK_STATUSES,
+                )
+                .first()
+            )
+            if existing:
+                return existing, False
 
-    task_run = BackgroundTaskRun.objects.create(
-        organization=organization,
-        task_name=task_name,
-        idempotency_key=idempotency_key,
-        status=BackgroundTaskRun.Status.PENDING,
-        max_retries=getattr(settings, "CELERY_TASK_MAX_RETRIES", 3),
-        triggered_by=triggered_by,
-    )
+        try:
+            with transaction.atomic():
+                task_run = BackgroundTaskRun.objects.create(
+                    organization=organization,
+                    task_name=task_name,
+                    idempotency_key=idempotency_key,
+                    status=BackgroundTaskRun.Status.PENDING,
+                    max_retries=getattr(settings, "CELERY_TASK_MAX_RETRIES", 3),
+                    triggered_by=triggered_by,
+                )
+        except IntegrityError:
+            if idempotency_key:
+                existing = BackgroundTaskRun.objects.filter(
+                    organization=organization,
+                    idempotency_key=idempotency_key,
+                    status__in=ACTIVE_TASK_STATUSES,
+                ).first()
+                if existing:
+                    return existing, False
+            raise
 
     try:
         if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
@@ -300,3 +389,149 @@ def task_run_scheduled_sync(self, task_run_id: str, organization_id: str, schedu
         return res
 
     return _execute_tracked_task(self, task_run_id, _run)
+
+
+@shared_task(bind=True)
+def task_dispatch_due_schedules(self):
+    """
+    Periodic Celery Beat dispatcher that discovers due, enabled SyncSchedule records,
+    claims each schedule transactionally, and enqueues asynchronous sync tasks.
+    Individual schedule failures are isolated so the poller continues.
+    """
+    now = timezone.now()
+    due_ids = list(
+        SyncSchedule.objects.filter(is_enabled=True)
+        .filter(Q(next_run_at__isnull=True) | Q(next_run_at__lte=now))
+        .exclude(frequency=SyncSchedule.Frequency.MANUAL)
+        .values_list("id", flat=True)
+    )
+
+    dispatched = 0
+    skipped = 0
+    errors: list[dict[str, str]] = []
+
+    for sched_id in due_ids:
+        try:
+            with transaction.atomic():
+                lock_qs = SyncSchedule.objects.select_related("organization", "data_source")
+                if connection.features.has_select_for_update_skip_locked:
+                    sched = lock_qs.select_for_update(skip_locked=True).filter(id=sched_id).first()
+                else:
+                    sched = lock_qs.select_for_update().filter(id=sched_id).first()
+
+                if not sched or not sched.is_enabled:
+                    skipped += 1
+                    continue
+                if sched.frequency == SyncSchedule.Frequency.MANUAL:
+                    skipped += 1
+                    continue
+                if sched.next_run_at is not None and sched.next_run_at > now:
+                    skipped += 1
+                    continue
+
+                # Claim schedule slot before enqueueing to prevent duplicate Beat dispatch
+                sched.next_run_at = compute_next_run(sched.frequency, now)
+                sched.last_run_at = now
+                sched.save(update_fields=["last_run_at", "next_run_at", "updated_at"])
+                org = sched.organization
+
+            _, created = dispatch_background_task(
+                task_run_scheduled_sync,
+                org,
+                task_name="scheduled_sync",
+                idempotency_key=f"schedule:{sched_id}",
+                schedule_id=str(sched_id),
+            )
+            if created:
+                dispatched += 1
+            else:
+                skipped += 1
+        except Exception as exc:
+            errors.append({"schedule_id": str(sched_id), "error": exc.__class__.__name__})
+
+    return {
+        "checked": len(due_ids),
+        "dispatched": dispatched,
+        "skipped": skipped,
+        "errors": errors,
+    }
+
+
+def recover_stale_running_tasks(
+    organization=None,
+    stale_after_seconds: int | None = None,
+    actor=None,
+) -> list[BackgroundTaskRun]:
+    """
+    Safely transition tasks stuck in RUNNING beyond the stale threshold to FAILED.
+    Never auto-retries potentially in-flight tasks; uses row locking to prevent
+    concurrent recovery of the same task and records an AuditLog entry.
+    """
+    threshold = (
+        stale_after_seconds
+        if stale_after_seconds is not None
+        else getattr(settings, "TASK_STALE_RUNNING_SECONDS", 1800)
+    )
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=threshold)
+
+    qs = BackgroundTaskRun.objects.filter(status=BackgroundTaskRun.Status.RUNNING).filter(
+        Q(started_at__lt=cutoff) | Q(started_at__isnull=True, updated_at__lt=cutoff)
+    )
+    if organization is not None:
+        qs = qs.filter(organization=organization)
+
+    candidate_ids = list(qs.values_list("id", flat=True))
+    recovered: list[BackgroundTaskRun] = []
+
+    for task_id in candidate_ids:
+        with transaction.atomic():
+            lock_qs = BackgroundTaskRun.objects.select_related("organization")
+            if connection.features.has_select_for_update_skip_locked:
+                task_run = lock_qs.select_for_update(skip_locked=True).filter(id=task_id).first()
+            else:
+                task_run = lock_qs.select_for_update().filter(id=task_id).first()
+
+            if not task_run or task_run.status != BackgroundTaskRun.Status.RUNNING:
+                continue
+
+            ref_time = task_run.started_at or task_run.updated_at
+            if ref_time >= cutoff:
+                continue
+
+            reason = (
+                f"Recovered stale RUNNING task after exceeding {threshold}s threshold "
+                f"(no automatic retry)."
+            )
+            task_run.status = BackgroundTaskRun.Status.FAILED
+            task_run.completed_at = now
+            task_run.recovered_at = now
+            task_run.recovery_reason = reason
+            task_run.error_message = reason
+            task_run.save(
+                update_fields=[
+                    "status",
+                    "completed_at",
+                    "recovered_at",
+                    "recovery_reason",
+                    "error_message",
+                    "updated_at",
+                ]
+            )
+
+            AuditLog.objects.create(
+                organization=task_run.organization,
+                actor=actor,
+                action="STALE_TASK_RECOVERED",
+                resource_type="BackgroundTaskRun",
+                resource_id=str(task_run.id),
+                details_json={
+                    "task_name": task_run.task_name,
+                    "idempotency_key": task_run.idempotency_key,
+                    "stale_threshold_seconds": threshold,
+                    "reason": reason,
+                },
+            )
+            recovered.append(task_run)
+
+    return recovered

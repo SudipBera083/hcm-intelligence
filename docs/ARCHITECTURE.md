@@ -41,3 +41,8 @@ HCM Intelligence is an enterprise HR data quality, cross-system reconciliation, 
 - `context/`: `AuthContext`, `ThemeContext` (dark/light persistence), and `ToastContext`.
 - `components/`: Reusable UI primitives (`SidebarLayout`, `StatusBadge`, `EmptyState`, `LoadingState`).
 - `pages/`: `DashboardPage`, `DataSourcesPage`, `EmployeesPage`, `LoginPage`, and `ModulePages` (`ValidationPage`, `ReconciliationPage`, `AIInvestigationPage`, `MonitoringPage`, `ReportsPage`).
+
+## Day 10 Distributed Task Reliability Architecture
+- **Transaction-Safe Idempotency**: `dispatch_background_task()` reserves `BackgroundTaskRun` inside `transaction.atomic()` with `select_for_update()` and a DB-enforced partial `UniqueConstraint` (`uniq_active_task_idempotency_per_org`) on `(organization, idempotency_key)` for `PENDING`/`RUNNING`/`RETRYING` states, dispatching to Celery only after commit.
+- **Periodic Beat Dispatcher**: `CELERY_BEAT_SCHEDULE` invokes `task_dispatch_due_schedules` to claim due `SyncSchedule` records via `select_for_update(skip_locked=...)` and enqueue `task_run_scheduled_sync` asynchronously.
+- **Worker Health & Stale Recovery**: `MonitoringSummaryView` exposes separate `pending_tasks`, `running_tasks`, `retrying_tasks`, `redis_available`, and cached `active_workers` (`check_celery_workers_health()`). `recover_stale_running_tasks()` safely transitions stale `RUNNING` tasks to `FAILED` with `AuditLog` tracking.

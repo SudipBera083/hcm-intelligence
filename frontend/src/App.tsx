@@ -1,20 +1,40 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
+import { LoadingState } from "./components/LoadingState";
 import { SidebarLayout, type NavSection } from "./components/SidebarLayout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
-import { DashboardPage } from "./pages/DashboardPage";
-import { DataSourcesPage } from "./pages/DataSourcesPage";
-import { EmployeesPage } from "./pages/EmployeesPage";
-import { ExecutiveAnalyticsPage } from "./pages/ExecutiveAnalyticsPage";
 import { LoginPage } from "./pages/LoginPage";
-import {
-  AIInvestigationPage,
-  MonitoringPage,
-  ReconciliationPage,
-  ReportsPage,
-  ValidationPage,
-} from "./pages/ModulePages";
+
+const DashboardPage = lazy(() =>
+  import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage }))
+);
+const ExecutiveAnalyticsPage = lazy(() =>
+  import("./pages/ExecutiveAnalyticsPage").then((m) => ({
+    default: m.ExecutiveAnalyticsPage,
+  }))
+);
+const DataSourcesPage = lazy(() =>
+  import("./pages/DataSourcesPage").then((m) => ({ default: m.DataSourcesPage }))
+);
+const EmployeesPage = lazy(() =>
+  import("./pages/EmployeesPage").then((m) => ({ default: m.EmployeesPage }))
+);
+const ValidationPage = lazy(() =>
+  import("./pages/ModulePages").then((m) => ({ default: m.ValidationPage }))
+);
+const ReconciliationPage = lazy(() =>
+  import("./pages/ModulePages").then((m) => ({ default: m.ReconciliationPage }))
+);
+const AIInvestigationPage = lazy(() =>
+  import("./pages/ModulePages").then((m) => ({ default: m.AIInvestigationPage }))
+);
+const MonitoringPage = lazy(() =>
+  import("./pages/ModulePages").then((m) => ({ default: m.MonitoringPage }))
+);
+const ReportsPage = lazy(() =>
+  import("./pages/ModulePages").then((m) => ({ default: m.ReportsPage }))
+);
 
 function AppShell() {
   const { user, loading } = useAuth();
@@ -60,7 +80,7 @@ function AppShell() {
       activeSection={activeSection}
       onSelectSection={setActiveSection}
     >
-      {renderSection()}
+      <Suspense fallback={<LoadingState rows={6} />}>{renderSection()}</Suspense>
     </SidebarLayout>
   );
 }

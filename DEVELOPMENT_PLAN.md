@@ -45,3 +45,4 @@
 - [ ] Live Oracle Fusion HCM integration verification against an authorized sandbox instance (when `ORACLE_HCM_ALLOW_LIVE=true` is safe to enable)
 - [ ] Full record ingestion mapping for `GenericRESTConnector`
 - [ ] Production PostgreSQL + Redis + Celery Worker + Celery Beat Docker Compose deployment manifests
+- [x] Day 10 Distributed Task Architecture (DB-enforced active idempotency, Beat `SyncSchedule` dispatcher, worker health inspection, stale `RUNNING` task recovery)

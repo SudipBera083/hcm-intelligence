@@ -256,6 +256,15 @@ class IntegrationSLAPolicySerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_data_source(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.organization_id != request.user.organization_id:
+                raise serializers.ValidationError(
+                    "DataSource does not belong to your organization."
+                )
+        return value
         read_only_fields = [
             "id",
             "severity",
@@ -315,3 +324,12 @@ class IntegrationSLAPolicySerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_data_source(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.organization_id != request.user.organization_id:
+                raise serializers.ValidationError(
+                    "DataSource does not belong to your organization."
+                )
+        return value

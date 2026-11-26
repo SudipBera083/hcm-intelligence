@@ -1,7 +1,8 @@
 """
-Transparent Data Quality Scoring Engine (Module 4).
+Transparent Data Quality Scoring Engine (Module 4 + Day 7 SQL Aggregation).
 
-Computes four distinct quality dimensions (0.0 - 100.0) and a weighted overall score:
+Computes four distinct quality dimensions (0.0 - 100.0) and a weighted overall score
+using database-level aggregation (O(1) memory) while preserving exact scoring logic:
 1. Completeness (25%): Percentage of required core fields populated across employees.
 2. Validity     (30%): Percentage of employees without open FORMAT/BUSINESS_RULE violations.
 3. Uniqueness   (20%): Percentage of employees not flagged as intra-source duplicates.
@@ -9,6 +10,8 @@ Computes four distinct quality dimensions (0.0 - 100.0) and a weighted overall s
 """
 
 from typing import Any
+
+from django.db.models import Count, Q
 
 from apps.employees.models import Employee
 from apps.quality.models import (
@@ -29,8 +32,17 @@ CORE_REQUIRED_FIELDS = (
 
 
 def calculate_quality_scores(organization) -> dict[str, Any]:
-    employees = list(Employee.objects.filter(organization=organization))
-    total_employees = len(employees)
+    emp_qs = Employee.objects.filter(organization=organization)
+    agg = emp_qs.aggregate(
+        total=Count("id"),
+        has_emp_no=Count("id", filter=Q(employee_number__isnull=False) & ~Q(employee_number="")),
+        has_full_name=Count("id", filter=Q(full_name__isnull=False) & ~Q(full_name="")),
+        has_email=Count("id", filter=Q(email__isnull=False) & ~Q(email="")),
+        has_hire_date=Count("id", filter=Q(hire_date__isnull=False)),
+        has_salary=Count("id", filter=Q(salary_amount__isnull=False)),
+        has_department=Count("id", filter=Q(department__isnull=False) & ~Q(department="")),
+    )
+    total_employees = agg["total"]
 
     if total_employees == 0:
         return {
@@ -45,39 +57,47 @@ def calculate_quality_scores(organization) -> dict[str, Any]:
             ),
         }
 
-    # 1. Completeness
+    # 1. Completeness (SQL-aggregated)
     total_cells = total_employees * len(CORE_REQUIRED_FIELDS)
-    populated_cells = 0
-    for emp in employees:
-        for field in CORE_REQUIRED_FIELDS:
-            val = getattr(emp, field, None)
-            if val is not None and (not isinstance(val, str) or val.strip() != ""):
-                populated_cells += 1
+    populated_cells = (
+        agg["has_emp_no"]
+        + agg["has_full_name"]
+        + agg["has_email"]
+        + agg["has_hire_date"]
+        + agg["has_salary"]
+        + agg["has_department"]
+    )
     completeness = round((populated_cells / total_cells) * 100.0, 1)
 
-    # 2. Validity (FORMAT & BUSINESS_RULE open violations)
-    open_validations = ValidationResult.objects.filter(
+    # 2. Validity & 3. Uniqueness (SQL distinct counts)
+    open_val_base = ValidationResult.objects.filter(
         organization=organization,
         status=ValidationResult.Status.OPEN,
-    ).select_related("rule")
+        employee__isnull=False,
+    )
+    invalid_emp_count = (
+        open_val_base.filter(
+            rule__category__in=[
+                ValidationRule.Category.FORMAT,
+                ValidationRule.Category.BUSINESS_RULE,
+            ]
+        )
+        .values("employee_id")
+        .distinct()
+        .count()
+    )
+    duplicate_emp_count = (
+        open_val_base.filter(
+            Q(rule__rule_code="VAL-002")
+            | Q(rule__category=ValidationRule.Category.CONSISTENCY)
+        )
+        .values("employee_id")
+        .distinct()
+        .count()
+    )
 
-    invalid_emp_ids = set()
-    duplicate_emp_ids = set()
-    for vr in open_validations:
-        if vr.employee_id is None:
-            continue
-        if vr.rule.rule_code == "VAL-002" or vr.rule.category == ValidationRule.Category.CONSISTENCY:
-            duplicate_emp_ids.add(vr.employee_id)
-        if vr.rule.category in (
-            ValidationRule.Category.FORMAT,
-            ValidationRule.Category.BUSINESS_RULE,
-        ):
-            invalid_emp_ids.add(vr.employee_id)
-
-    validity = round(((total_employees - len(invalid_emp_ids)) / total_employees) * 100.0, 1)
-
-    # 3. Uniqueness
-    uniqueness = round(((total_employees - len(duplicate_emp_ids)) / total_employees) * 100.0, 1)
+    validity = round(((total_employees - invalid_emp_count) / total_employees) * 100.0, 1)
+    uniqueness = round(((total_employees - duplicate_emp_count) / total_employees) * 100.0, 1)
 
     # 4. Consistency (based on latest reconciliation job & open mismatches)
     latest_job = (

@@ -140,25 +140,37 @@ def resolve_identities(
                 )
             )
 
-    # 3. Configurable field matching for remaining unmatched records
+    # 3. Configurable field matching for remaining unmatched records (O(N) hash-indexed)
     unmatched_a = [e for e in emps_a if e.id not in matched_a_ids]
     unmatched_b = [e for e in emps_b if e.id not in matched_b_ids]
 
+    b_field_index: dict[str, dict[str, list[Employee]]] = {
+        f: defaultdict(list) for f in fields_to_match
+    }
+    for emp_b in unmatched_b:
+        for f in fields_to_match:
+            vb = _normalize(getattr(emp_b, f, ""))
+            if vb:
+                b_field_index[f][vb].append(emp_b)
+
     for emp_a in unmatched_a:
+        candidate_fields: dict[Any, list[str]] = defaultdict(list)
+        candidate_objs: dict[Any, Employee] = {}
+        for f in fields_to_match:
+            va = _normalize(getattr(emp_a, f, ""))
+            if not va:
+                continue
+            for emp_b in b_field_index[f].get(va, ()):
+                if emp_b.id not in matched_b_ids:
+                    candidate_fields[emp_b.id].append(f)
+                    candidate_objs[emp_b.id] = emp_b
+
         best_b = None
         best_fields: list[str] = []
-        for emp_b in unmatched_b:
-            if emp_b.id in matched_b_ids:
-                continue
-            matched_on = []
-            for f in fields_to_match:
-                va = _normalize(getattr(emp_a, f, ""))
-                vb = _normalize(getattr(emp_b, f, ""))
-                if va and vb and va == vb:
-                    matched_on.append(f)
+        for b_id, matched_on in candidate_fields.items():
             if len(matched_on) > len(best_fields):
                 best_fields = matched_on
-                best_b = emp_b
+                best_b = candidate_objs[b_id]
 
         if best_b and best_fields:
             matched_a_ids.add(emp_a.id)
@@ -216,7 +228,7 @@ def resolve_identities(
                 )
             )
 
-    EmployeeMatch.objects.bulk_create(created_matches)
+    EmployeeMatch.objects.bulk_create(created_matches, batch_size=1000)
 
     AuditLog.objects.create(
         organization=organization,

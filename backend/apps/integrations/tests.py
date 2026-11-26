@@ -386,3 +386,75 @@ class Day4ReliabilityAndObservabilityTests(APITestCase):
         self.assertEqual(rot_res.status_code, status.HTTP_200_OK)
         self.assertTrue(rot_res.data["rotated"])
         self.assertNotIn("signing_secret", rot_res.data)
+
+    def test_cross_tenant_sync_schedule_fk_idor_and_viewer_rbac(self):
+        other_ds = DataSource.objects.create(
+            organization=self.org_b,
+            name="Org B Source",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+        )
+        # Org A cannot create SyncSchedule pointing to Org B's DataSource
+        res = self.client.post(
+            reverse("syncschedule-list"),
+            {"data_source": str(other_ds.id), "frequency": "HOURLY", "is_enabled": True},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # VIEWER cannot create DataSource or WebhookEndpoint
+        viewer = User.objects.create_user(
+            username="rel_viewer",
+            password="Password123!",
+            organization=self.org_a,
+            role=User.Role.VIEWER,
+        )
+        self.client.force_authenticate(user=viewer)
+        ds_res = self.client.post(
+            reverse("datasource-list"),
+            {"name": "Blocked", "source_type": DataSource.SourceType.MOCK_HRIS},
+            format="json",
+        )
+        self.assertEqual(ds_res.status_code, status.HTTP_403_FORBIDDEN)
+        wh_res = self.client.post(
+            reverse("webhook-list"),
+            {"name": "Blocked Hook", "url": "https://hooks.example.test/blocked"},
+            format="json",
+        )
+        self.assertEqual(wh_res.status_code, status.HTTP_403_FORBIDDEN)
+
+    @patch("apps.integrations.webhooks.requests.post")
+    def test_webhook_ssrf_ipv6_embedded_creds_and_redirect_blocked(self, mock_post):
+        for bad_url in (
+            "https://[::1]/hook",
+            "https://[fe80::1]/hook",
+            "https://[::ffff:127.0.0.1]/hook",
+            "https://0.0.0.0/hook",
+            "https://user:pass@hooks.example.test/hook",
+            "https://metadata.google.internal/computeMetadata/v1/",
+        ):
+            res = self.client.post(
+                reverse("webhook-list"),
+                {"name": "Bad SSRF", "url": bad_url},
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, msg=bad_url)
+
+        # Redirect response (302) must be blocked and marked FAILED
+        WebhookEndpoint.objects.create(
+            organization=self.org_a,
+            name="Redirect Hook",
+            url="https://hooks.example.test/redir",
+            events_json=["SYNC_COMPLETED"],
+            is_active=True,
+        )
+        mock_post.return_value = MagicMock(status_code=302)
+        deliveries = dispatch_webhook_event(self.org_a, "SYNC_COMPLETED", {"ok": True})
+        self.assertEqual(deliveries[0].status, WebhookDelivery.Status.FAILED)
+        self.assertIn("Redirect response", deliveries[0].error_message)
+        self.assertFalse(mock_post.call_args.kwargs["allow_redirects"])
+
+    def test_invalid_jwt_token_rejected(self):
+        self.client.force_authenticate(user=None)
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer invalid.jwt.token")
+        res = self.client.get(reverse("datasource-list"))
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
