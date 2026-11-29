@@ -37,11 +37,13 @@ from django.utils import timezone
 
 from apps.accounts.models import Organization
 from apps.employees.models import Employee
-from apps.integrations.models import BackgroundTaskRun, DataSource, SyncSchedule
+from apps.integrations.models import AuditLog, BackgroundTaskRun, DataSource, SyncSchedule
 from apps.integrations.tasks import (
     WORKER_HEALTH_CACHE_KEY,
+    InvalidTaskConfigurationError,
     check_celery_workers_health,
     check_redis_health,
+    classify_task_exception,
     dispatch_background_task,
     task_dispatch_due_schedules,
     task_sync_data_source,
@@ -171,7 +173,7 @@ def main() -> None:
         print(f"[PASS] 4. Real async task COMPLETED in {finished.duration_ms}ms (id={finished.id})")
 
         # ------------------------------------------------------------------
-        # 5. Task Failure & Retry Behavior
+        # 5. Permanent Failure Classification (No Retry on DataSource.DoesNotExist)
         # ------------------------------------------------------------------
         missing_ds_id = str(uuid.uuid4())
         fail_run, fail_created = dispatch_background_task(
@@ -182,10 +184,25 @@ def main() -> None:
             data_source_id=missing_ds_id,
         )
         assert fail_created is True
-        failed_finished = poll_task_completion(fail_run.id, timeout_seconds=45)
-        assert failed_finished.status == BackgroundTaskRun.Status.FAILED
-        assert failed_finished.retry_count >= 1
-        print(f"[PASS] 5. Task failure & retry verified (status=FAILED, retries={failed_finished.retry_count})")
+        failed_finished = poll_task_completion(fail_run.id, timeout_seconds=30)
+        assert failed_finished.status == BackgroundTaskRun.Status.FAILED, (
+            f"Expected FAILED, got {failed_finished.status}"
+        )
+        assert failed_finished.retry_count == 0, (
+            f"Expected 0 retries for permanent DataSource.DoesNotExist, got {failed_finished.retry_count}"
+        )
+        assert "PERMANENT_MISSING_RESOURCE" in failed_finished.error_message, failed_finished.error_message
+        assert "DoesNotExist" in failed_finished.error_message, failed_finished.error_message
+        assert "DataSource matching query does not exist" in failed_finished.error_message, failed_finished.error_message
+        assert AuditLog.objects.filter(
+            organization=org_a,
+            action="BACKGROUND_TASK_PERMANENT_FAILURE",
+            resource_id=str(failed_finished.id),
+        ).exists(), "Expected AuditLog entry for permanent failure"
+        assert classify_task_exception(TimeoutError("timeout"))[0] is True
+        assert classify_task_exception(ConnectionError("conn"))[0] is True
+        assert classify_task_exception(InvalidTaskConfigurationError("bad"))[0] is False
+        print(f"[PASS] 5. Permanent failure fast-failed without retry (status=FAILED, retries={failed_finished.retry_count})")
 
         # ------------------------------------------------------------------
         # 6. Multi-Worker Concurrent Idempotency & Partial Unique Constraint

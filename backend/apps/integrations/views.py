@@ -15,7 +15,11 @@ from apps.accounts.permissions import (
 from apps.employees.models import Employee
 from apps.quality.models import ReconciliationResult, ValidationResult, ValidationRule
 
-from .connectors import get_connector, ingest_extracted_records
+from .connectors import (
+    UnsupportedConnectorError,
+    get_connector,
+    ingest_extracted_records,
+)
 from .models import (
     AuditLog,
     BackgroundTaskRun,
@@ -43,6 +47,14 @@ from .tasks import (
     task_sync_data_source,
 )
 from .webhooks import deliver_webhook
+
+
+def _resolve_connector_or_bad_request(source_type: str):
+    """Resolve connector instance or return a 400 Bad Request Response for invalid types."""
+    try:
+        return get_connector(source_type), None
+    except UnsupportedConnectorError as exc:
+        return None, Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
@@ -83,7 +95,9 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="test-connection")
     def test_connection(self, request, pk=None):
         data_source = self.get_object()
-        connector = get_connector(data_source.source_type)
+        connector, err_response = _resolve_connector_or_bad_request(data_source.source_type)
+        if err_response is not None:
+            return err_response
         result = connector.test_connection(data_source)
 
         data_source.connection_status = result.status
@@ -117,9 +131,11 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         """Execute a connector sync and record an IntegrationExecution telemetry row."""
         data_source = self.get_object()
         org = self.get_organization()
+        connector, err_response = _resolve_connector_or_bad_request(data_source.source_type)
+        if err_response is not None:
+            return err_response
         started_at = timezone.now()
 
-        connector = get_connector(data_source.source_type)
         result = connector.test_connection(data_source)
         extraction = connector.extract_records(data_source) if result.success else None
         completed_at = timezone.now()
@@ -224,8 +240,11 @@ class IntegrationExecutionViewSet(OrganizationScopedMixin, viewsets.ReadOnlyMode
         """Retry an existing integration execution and increment retry_count."""
         execution = self.get_object()
         data_source = execution.data_source
+        connector, err_response = _resolve_connector_or_bad_request(data_source.source_type)
+        if err_response is not None:
+            return err_response
         started_at = timezone.now()
-        result = get_connector(data_source.source_type).test_connection(data_source)
+        result = connector.test_connection(data_source)
         completed_at = timezone.now()
 
         execution.retry_count += 1

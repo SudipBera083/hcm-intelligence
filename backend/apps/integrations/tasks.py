@@ -7,13 +7,18 @@ Celery Task Services & Synchronization Tasks (Day 4).
   and scheduled synchronization.
 """
 
+import json
+import re
 from datetime import timedelta
 from typing import Any
 
 import redis
+import requests
 from celery import current_app, shared_task
+from celery.exceptions import MaxRetriesExceededError
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -36,9 +41,162 @@ ACTIVE_TASK_STATUSES = (
     BackgroundTaskRun.Status.RUNNING,
     BackgroundTaskRun.Status.RETRYING,
 )
+TERMINAL_TASK_STATUSES = (
+    BackgroundTaskRun.Status.COMPLETED,
+    BackgroundTaskRun.Status.FAILED,
+)
 
 WORKER_HEALTH_CACHE_KEY = "hcm:monitoring:celery_workers"
 WORKER_HEALTH_CACHE_TTL_SECONDS = 10
+_EXPLICIT_SECRET_KEYS = (
+    r"(?:x[-_]api[-_]?key|x[-_]auth[-_]?token|"
+    r"access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|"
+    r"api[-_]?key|apikey|client[-_]?secret|secret[-_]?key|passwd)"
+)
+_PROSE_AMBIGUOUS_SECRET_KEYS = r"(?:password|secret|token)"
+_ALL_SECRET_KEYS = rf"(?:{_EXPLICIT_SECRET_KEYS}|{_PROSE_AMBIGUOUS_SECRET_KEYS})"
+_CREDENTIAL_URL_RE = re.compile(
+    r"(?i)(https?|rediss?|postgres(?:ql)?(?:\+[a-z0-9_+-]+)?)://[^/@\s]+@"
+)
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*['\"]?(?:bearer|basic|token)\s+)([^\s'\";,}\]]+)"
+)
+_STANDALONE_AUTH_SCHEME_RE = re.compile(
+    r"(?i:\b(?:bearer|basic|token)\s+)"
+    r"(?:(?=[A-Za-z0-9._~+/=:-]*(?:\d|[._~+/=-]))[A-Za-z0-9._~+/=:-]+"
+    r"|(?=[A-Za-z]*[A-Z])(?=[A-Za-z]*[a-z])[A-Za-z]{12,})"
+)
+_RAW_AUTH_HEADER_RE = re.compile(
+    r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*)(?:\"([^\"]{8,})\"|'([^']{8,})'|([A-Za-z0-9._~+/=:-]{8,}))"
+)
+_KV_DOUBLE_QUOTED_RE = re.compile(
+    rf'(?i)(?<!\w)(["\']?{_ALL_SECRET_KEYS}["\']?\s*[=:]\s*")((?:\\.|[^"\\])+)(")'
+)
+_KV_SINGLE_QUOTED_RE = re.compile(
+    rf"(?i)(?<!\w)(['\"]?{_ALL_SECRET_KEYS}['\"]?\s*[=:]\s*')((?:\\.|[^'\\])+)(')"
+)
+_KV_EQ_RE = re.compile(
+    rf"(?i)(?<!\w)({_ALL_SECRET_KEYS}\s*=\s*)([^&\s,;}}\]\'\"]+)"
+)
+_KV_EXPLICIT_COLON_RE = re.compile(
+    rf"(?i)(?<!\w)({_EXPLICIT_SECRET_KEYS}\s*:\s*)([^\s,;}}\]\'\"]+)"
+)
+_KV_AMBIGUOUS_COLON_RE = re.compile(
+    rf"(?i)(?<!\w)({_PROSE_AMBIGUOUS_SECRET_KEYS}\s*:\s*)"
+    r"((?-i:(?=[A-Za-z0-9._~+/=@$!%^&*-]*(?:\d|[._~+/=@$!%^&*-]|[A-Za-z0-9]{16,}"
+    r"|(?=[A-Za-z]*[A-Z])(?=[A-Za-z]*[a-z])[A-Za-z]{8,})))[^\s,;}\]\'\"]+)"
+)
+_KV_SECRET_RE = _KV_EQ_RE
+_TOKEN_PREFIX_RE = re.compile(
+    r"\b(?:AIza[0-9A-Za-z_-]{15,}|sk-[A-Za-z0-9_-]{15,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{15,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b"
+)
+PERMANENT_HTTP_STATUSES = {400, 401, 403, 404, 405, 410, 413, 414, 415, 422}
+_PERMANENT_FS_ERRORS = (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError)
+_PERMANENT_REDIS_ERRORS = tuple(
+    err
+    for err in (
+        getattr(redis.exceptions, "AuthenticationError", None),
+        getattr(redis.exceptions, "AuthorizationError", None),
+    )
+    if err is not None
+)
+
+
+class PermanentTaskError(Exception):
+    """Base exception for non-recoverable task errors that must not be retried."""
+
+
+class InvalidTaskConfigurationError(PermanentTaskError):
+    """Raised when task arguments or connector configuration are invalid."""
+
+
+class SanitizedTaskError(Exception):
+    """
+    Exception wrapper carrying only redacted diagnostic details so Celery result
+    backends and worker logs never receive raw credential-bearing exception text.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        original_exception_class: str = "",
+        classification: str = "",
+        is_transient: bool = True,
+    ):
+        super().__init__(message)
+        self.original_exception_class = original_exception_class
+        self.classification = classification
+        self.is_transient = is_transient
+
+
+def _sanitize_error_detail(exc: Exception) -> str:
+    """Redact URL credentials, auth headers, JSON/query/KV secrets, and token formats."""
+    raw = str(exc) or exc.__class__.__name__
+    sanitized = _CREDENTIAL_URL_RE.sub(r"\1://***@", raw)
+    sanitized = _AUTH_HEADER_RE.sub(r"\1***", sanitized)
+    sanitized = _STANDALONE_AUTH_SCHEME_RE.sub(
+        lambda m: f"{m.group(0).split()[0]} ***", sanitized
+    )
+    sanitized = _RAW_AUTH_HEADER_RE.sub(
+        lambda m: (
+            f'{m.group(1)}"***"'
+            if m.group(2) is not None
+            else (f"{m.group(1)}'***'" if m.group(3) is not None else f"{m.group(1)}***")
+        ),
+        sanitized,
+    )
+    sanitized = _KV_DOUBLE_QUOTED_RE.sub(r"\1***\3", sanitized)
+    sanitized = _KV_SINGLE_QUOTED_RE.sub(r"\1***\3", sanitized)
+    sanitized = _KV_EQ_RE.sub(r"\1***", sanitized)
+    sanitized = _KV_EXPLICIT_COLON_RE.sub(r"\1***", sanitized)
+    sanitized = _KV_AMBIGUOUS_COLON_RE.sub(r"\1***", sanitized)
+    sanitized = _TOKEN_PREFIX_RE.sub("[REDACTED_TOKEN]", sanitized)
+    return sanitized[:400]
+
+
+def classify_task_exception(exc: Exception) -> tuple[bool, str]:
+    """
+    Classify a task exception as transient (retryable) or permanent (fail fast).
+    Returns (is_transient, classification_label).
+    """
+    if isinstance(exc, SanitizedTaskError):
+        return exc.is_transient, exc.classification or (
+            "TRANSIENT_RUNTIME" if exc.is_transient else "PERMANENT_TASK_CONFIGURATION"
+        )
+    if isinstance(exc, PermanentTaskError):
+        return False, "PERMANENT_TASK_CONFIGURATION"
+    if isinstance(exc, ObjectDoesNotExist):
+        return False, "PERMANENT_MISSING_RESOURCE"
+    if isinstance(exc, ValidationError):
+        return False, "PERMANENT_INVALID_VALUE"
+    if isinstance(exc, _PERMANENT_FS_ERRORS):
+        return False, "PERMANENT_FILESYSTEM_ERROR"
+    if _PERMANENT_REDIS_ERRORS and isinstance(exc, _PERMANENT_REDIS_ERRORS):
+        return False, "PERMANENT_REDIS_AUTH_ERROR"
+    if isinstance(exc, (TypeError, KeyError)):
+        return False, "PERMANENT_INVALID_ARGUMENTS"
+    if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
+        return False, "PERMANENT_INVALID_VALUE"
+    if isinstance(exc, requests.HTTPError):
+        resp = getattr(exc, "response", None)
+        status_code = getattr(resp, "status_code", None)
+        if status_code in PERMANENT_HTTP_STATUSES:
+            return False, f"PERMANENT_HTTP_{status_code}"
+        return True, f"TRANSIENT_HTTP_{status_code or 'ERROR'}"
+    if isinstance(
+        exc,
+        (
+            ConnectionError,
+            TimeoutError,
+            OSError,
+            requests.RequestException,
+            redis.exceptions.RedisError,
+            json.JSONDecodeError,
+        ),
+    ):
+        return True, "TRANSIENT_INFRASTRUCTURE"
+    return True, "TRANSIENT_RUNTIME"
 
 
 def check_redis_health() -> dict[str, Any]:
@@ -197,14 +355,29 @@ def dispatch_background_task(
     return task_run, True
 
 
-def _run_sync_for_source(organization_id: str, data_source_id: str) -> dict[str, Any]:
+def _get_validated_data_source_and_connector(organization_id: str, data_source_id: str):
+    """Validate IDs, tenant ownership, and supported connector type before execution."""
+    if not organization_id or not data_source_id:
+        raise InvalidTaskConfigurationError(
+            "Both organization_id and data_source_id are required."
+        )
     data_source = DataSource.objects.select_related("organization").get(
         id=data_source_id, organization_id=organization_id
+    )
+    if data_source.source_type not in DataSource.SourceType.values:
+        raise InvalidTaskConfigurationError(
+            f"Unsupported connector source_type '{data_source.source_type}'."
+        )
+    return data_source, get_connector(data_source.source_type)
+
+
+def _run_sync_for_source(organization_id: str, data_source_id: str) -> dict[str, Any]:
+    data_source, connector = _get_validated_data_source_and_connector(
+        organization_id, data_source_id
     )
     org = data_source.organization
     started_at = timezone.now()
 
-    connector = get_connector(data_source.source_type)
     result = connector.test_connection(data_source)
     extraction = connector.extract_records(data_source) if result.success else None
     completed_at = timezone.now()
@@ -286,55 +459,176 @@ def _run_sync_for_source(organization_id: str, data_source_id: str) -> dict[str,
 
 
 def _execute_tracked_task(self, task_run_id: str, fn):
-    task_run = BackgroundTaskRun.objects.get(id=task_run_id)
     started_at = timezone.now()
-    task_run.status = BackgroundTaskRun.Status.RUNNING
-    task_run.started_at = started_at
-    task_run.celery_task_id = str(getattr(self.request, "id", "") or task_run.celery_task_id)
-    task_run.save(update_fields=["status", "started_at", "celery_task_id", "updated_at"])
+    with transaction.atomic():
+        task_run = (
+            BackgroundTaskRun.objects.select_related("organization")
+            .select_for_update()
+            .get(id=task_run_id)
+        )
+        if task_run.status in TERMINAL_TASK_STATUSES:
+            return (
+                task_run.result_json
+                if task_run.status == BackgroundTaskRun.Status.COMPLETED
+                else None
+            )
+        task_run.status = BackgroundTaskRun.Status.RUNNING
+        task_run.started_at = started_at
+        task_run.celery_task_id = str(
+            getattr(self.request, "id", "") or task_run.celery_task_id
+        )
+        task_run.save(update_fields=["status", "started_at", "celery_task_id", "updated_at"])
+        task_max_retries = task_run.max_retries
+
+    output = None
+    succeeded = False
+    pending_retry_exc: SanitizedTaskError | None = None
+    pending_final_exc: SanitizedTaskError | None = None
+    is_transient = True
+    classification = ""
+    exc_class_name = ""
+    safe_detail = ""
 
     try:
         output = fn()
-        completed_at = timezone.now()
-        task_run.status = BackgroundTaskRun.Status.COMPLETED
-        task_run.completed_at = completed_at
-        task_run.duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
-        task_run.result_json = output
-        task_run.save(
-            update_fields=[
-                "status",
-                "completed_at",
-                "duration_ms",
-                "result_json",
-                "updated_at",
-            ]
-        )
-        return output
+        succeeded = True
     except Exception as exc:
-        if self.request.retries < task_run.max_retries:
-            task_run.retry_count = self.request.retries + 1
-            task_run.status = BackgroundTaskRun.Status.RETRYING
-            task_run.error_message = f"Retry {task_run.retry_count}: {exc.__class__.__name__}"
-            task_run.save(
+        is_transient, classification = classify_task_exception(exc)
+        exc_class_name = (
+            exc.original_exception_class
+            if isinstance(exc, SanitizedTaskError) and exc.original_exception_class
+            else exc.__class__.__name__
+        )
+        safe_detail = _sanitize_error_detail(exc)
+        wrapped_exc = SanitizedTaskError(
+            f"[{classification}] {exc_class_name}: {safe_detail}",
+            original_exception_class=exc_class_name,
+            classification=classification,
+            is_transient=is_transient,
+        )
+        if is_transient and self.request.retries < task_max_retries:
+            pending_retry_exc = wrapped_exc
+        else:
+            pending_final_exc = wrapped_exc
+
+    if succeeded:
+        completed_at = timezone.now()
+        duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
+        with transaction.atomic():
+            latest = BackgroundTaskRun.objects.select_for_update().get(id=task_run_id)
+            if latest.status in TERMINAL_TASK_STATUSES:
+                return (
+                    latest.result_json
+                    if latest.status == BackgroundTaskRun.Status.COMPLETED
+                    else None
+                )
+            latest.status = BackgroundTaskRun.Status.COMPLETED
+            latest.completed_at = completed_at
+            latest.duration_ms = duration_ms
+            latest.result_json = output
+            latest.save(
+                update_fields=[
+                    "status",
+                    "completed_at",
+                    "duration_ms",
+                    "result_json",
+                    "updated_at",
+                ]
+            )
+        return output
+
+    if pending_retry_exc is not None:
+        with transaction.atomic():
+            latest = BackgroundTaskRun.objects.select_for_update().get(id=task_run_id)
+            if latest.status in TERMINAL_TASK_STATUSES:
+                return (
+                    latest.result_json
+                    if latest.status == BackgroundTaskRun.Status.COMPLETED
+                    else None
+                )
+            latest.retry_count = self.request.retries + 1
+            latest.status = BackgroundTaskRun.Status.RETRYING
+            latest.error_message = (
+                f"[{classification}] Retry {latest.retry_count}/{task_max_retries}: "
+                f"{exc_class_name}"
+            )
+            latest.save(
                 update_fields=["retry_count", "status", "error_message", "updated_at"]
             )
-            raise self.retry(exc=exc, countdown=2)
+        try:
+            raise self.retry(
+                exc=pending_retry_exc,
+                countdown=2,
+                max_retries=task_max_retries,
+            )
+        except (MaxRetriesExceededError, SanitizedTaskError):
+            pending_final_exc = pending_retry_exc
 
-        completed_at = timezone.now()
-        task_run.status = BackgroundTaskRun.Status.FAILED
-        task_run.completed_at = completed_at
-        task_run.duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
-        task_run.error_message = str(exc) or exc.__class__.__name__
-        task_run.save(
+    completed_at = timezone.now()
+    duration_ms = max(1, int((completed_at - started_at).total_seconds() * 1000))
+    terminal_org = None
+    terminal_task_name = ""
+    terminal_retry_count = self.request.retries
+    terminal_written = False
+
+    with transaction.atomic():
+        latest = (
+            BackgroundTaskRun.objects.select_related("organization")
+            .select_for_update()
+            .get(id=task_run_id)
+        )
+        if latest.status in TERMINAL_TASK_STATUSES:
+            return (
+                latest.result_json
+                if latest.status == BackgroundTaskRun.Status.COMPLETED
+                else None
+            )
+        latest.status = BackgroundTaskRun.Status.FAILED
+        latest.retry_count = self.request.retries
+        latest.completed_at = completed_at
+        latest.duration_ms = duration_ms
+        if not is_transient:
+            latest.error_message = (
+                f"[{classification}] {exc_class_name}: {safe_detail}"
+            )
+        else:
+            latest.error_message = (
+                f"[{classification}] Exhausted {task_max_retries} retries: "
+                f"{exc_class_name}: {safe_detail}"
+            )
+        latest.save(
             update_fields=[
                 "status",
+                "retry_count",
                 "completed_at",
                 "duration_ms",
                 "error_message",
                 "updated_at",
             ]
         )
-        raise
+        terminal_written = True
+        terminal_org = latest.organization
+        terminal_task_name = latest.task_name
+        terminal_retry_count = latest.retry_count
+
+    if terminal_written and not is_transient:
+        try:
+            AuditLog.objects.create(
+                organization=terminal_org,
+                action="BACKGROUND_TASK_PERMANENT_FAILURE",
+                resource_type="BackgroundTaskRun",
+                resource_id=str(task_run_id),
+                details_json={
+                    "task_name": terminal_task_name,
+                    "classification": classification,
+                    "exception_class": exc_class_name,
+                    "retry_count": terminal_retry_count,
+                },
+            )
+        except Exception:
+            pass
+
+    raise pending_final_exc
 
 
 @shared_task(bind=True, max_retries=3)
@@ -347,8 +641,10 @@ def task_sync_data_source(self, task_run_id: str, organization_id: str, data_sou
 @shared_task(bind=True, max_retries=3)
 def task_extract_employees(self, task_run_id: str, organization_id: str, data_source_id: str):
     def _extract():
-        ds = DataSource.objects.get(id=data_source_id, organization_id=organization_id)
-        ext = get_connector(ds.source_type).extract_records(ds)
+        ds, connector = _get_validated_data_source_and_connector(
+            organization_id, data_source_id
+        )
+        ext = connector.extract_records(ds)
         return {"success": ext.success, "employee_count": len(ext.employees), "mode": ext.mode}
 
     return _execute_tracked_task(self, task_run_id, _extract)
@@ -357,8 +653,10 @@ def task_extract_employees(self, task_run_id: str, organization_id: str, data_so
 @shared_task(bind=True, max_retries=3)
 def task_extract_assignments(self, task_run_id: str, organization_id: str, data_source_id: str):
     def _extract():
-        ds = DataSource.objects.get(id=data_source_id, organization_id=organization_id)
-        ext = get_connector(ds.source_type).extract_records(ds)
+        ds, connector = _get_validated_data_source_and_connector(
+            organization_id, data_source_id
+        )
+        ext = connector.extract_records(ds)
         return {"success": ext.success, "assignment_count": len(ext.assignments), "mode": ext.mode}
 
     return _execute_tracked_task(self, task_run_id, _extract)

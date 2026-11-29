@@ -658,10 +658,19 @@ def ingest_extracted_records(
     return counts
 
 
+class UnsupportedConnectorError(ValueError):
+    """Raised when a DataSource specifies an unsupported connector source_type."""
+
+
 def get_connector(source_type: str) -> BaseConnector:
     mapping: dict[str, BaseConnector] = {
         DataSource.SourceType.MOCK_HRIS: MockHRISConnector(),
         DataSource.SourceType.GENERIC_REST: GenericRESTConnector(),
         DataSource.SourceType.ORACLE_FUSION_HCM: OracleFusionHCMConnector(),
     }
-    return mapping.get(source_type, GenericRESTConnector())
+    connector = mapping.get(source_type)
+    if connector is None:
+        raise UnsupportedConnectorError(
+            f"Unsupported connector source_type '{source_type}'."
+        )
+    return connector
