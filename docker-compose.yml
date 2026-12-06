@@ -40,7 +40,8 @@ services:
     restart: "no"
     command: ["python", "manage.py", "migrate", "--noinput"]
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       DB_ENGINE: postgresql
       POSTGRES_HOST: postgres
@@ -57,7 +58,8 @@ services:
       context: ./backend
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       DB_ENGINE: postgresql
       POSTGRES_HOST: postgres
@@ -89,7 +91,8 @@ services:
     restart: unless-stopped
     command: celery -A config worker --loglevel=info --concurrency=2
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       DB_ENGINE: postgresql
       POSTGRES_HOST: postgres
@@ -116,7 +119,8 @@ services:
     restart: unless-stopped
     command: celery -A config beat --loglevel=info
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       DB_ENGINE: postgresql
       POSTGRES_HOST: postgres
