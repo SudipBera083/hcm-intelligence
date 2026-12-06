@@ -177,9 +177,21 @@ npm run build
 
 ---
 
+## I. Security & Current Limitations
+
+- **No Public Hosted Demo / Synthetic Data Only:** Run locally via [External Evaluator Guide](docs/EXTERNAL_EVALUATOR_GUIDE.md) using the synthetic **Northstar Global Enterprises** dataset (`@example.test`).
+- **Safe-by-Default External Boundaries:** `ORACLE_HCM_ALLOW_LIVE=false` and `GEMINI_API_KEY=""` by default; live Oracle Fusion HCM pods, live Gemini synthesis, and managed cloud deployments are not externally verified.
+- **Synchronous Validation & Reconciliation APIs:** `run-scan` and `reconciliation-jobs/run` execute inside atomic HTTP transactions today; Celery offloading is planned for >100k-employee workloads.
+
+---
+
 ## Documentation Index
 
-### Technical & Operational
+### Evaluator & Technical Credibility
+- [External Evaluator Guide (10-Min Walkthrough)](docs/EXTERNAL_EVALUATOR_GUIDE.md)
+- [Technical Credibility Brief](docs/TECHNICAL_CREDIBILITY.md)
+- [Engineering Decisions](docs/ENGINEERING_DECISIONS.md)
+- [Verification Evidence](docs/VERIFICATION_EVIDENCE.md)
 - [Architecture Guide](docs/ARCHITECTURE.md)
 - [API Reference](docs/API_REFERENCE.md)
 - [Enterprise Demo Runbook](docs/DEMO_RUNBOOK.md)
@@ -187,8 +199,12 @@ npm run build
 - [Security Architecture](docs/SECURITY.md)
 - [Roadmap & Known Limitations](docs/ROADMAP.md)
 
-### Product, Evaluation & Commercialization
+### Product, Market & Career Positioning
+- [Founder Brief](docs/FOUNDER_BRIEF.md)
+- [Technical Portfolio Case Study](docs/TECHNICAL_PORTFOLIO_CASE_STUDY.md)
 - [Product Positioning](docs/PRODUCT_POSITIONING.md)
+- [Product Differentiation](docs/PRODUCT_DIFFERENTIATION.md)
+- [Market Validation & Competitive Matrix](docs/DAY_13_2_37_MARKET_VALIDATION.md)
 - [Product One-Pager](docs/PRODUCT_ONE_PAGER.md)
 - [Founder & CTO Technical Brief](docs/FOUNDER_TECHNICAL_BRIEF.md)
 - [Technical Case Study](docs/TECHNICAL_CASE_STUDY.md)
@@ -200,4 +216,5 @@ npm run build
 - [Product Limitations](docs/PRODUCT_LIMITATIONS.md)
 - [Career Positioning](docs/CAREER_POSITIONING.md)
 - [Startup Outreach Templates](docs/STARTUP_OUTREACH_TEMPLATES.md)
+- [14-Day External Validation Roadmap](docs/DAY_13_2_37_EXTERNAL_VALIDATION_ROADMAP.md)
 - [30-Day Commercialization Roadmap](docs/30_DAY_COMMERCIALIZATION_ROADMAP.md)

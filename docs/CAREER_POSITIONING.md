@@ -6,21 +6,21 @@
 
 ---
 
-## 1. Role Fit Assessment
+## 1. Role Fit Assessment (6 Target Roles)
 
-| Target Role | Fit Level | Why It Fits | Gaps to Address |
+| Target Role | Fit Today | Why It Fits | Preparation Needed |
 |---|---|---|---|
-| **Integration Engineer (HR Tech / Unified API)** | **Strongest Match** | Combines real enterprise Oracle Fusion HCM domain knowledge (effective dating, assignments, REST pagination) with Python/Django/Celery/webhook engineering. | Practice live multi-vendor OAuth2/rate-limit edge cases outside Oracle. |
-| **HR Tech Backend / Product Engineer** | **Strongest Match** | Built end-to-end data modeling, 18-rule validation, two-tier reconciliation, multi-tenancy, and 95% test coverage. | Deepen PostgreSQL query-plan tuning (`EXPLAIN ANALYZE`) at >100k rows. |
-| **Founding Engineer (Early-Stage HR/Data Startup)** | **Strong Match** | Demonstrated 0-to-1 full-stack ownership (Django + React/TS + Docker + CI + E2E + docs). | Gain live cloud deployment/SRE experience (AWS/GCP/Render + APM). |
-| **AI Product Engineer** | **Good Match** | Built structured evidence gathering + schema-validated Gemini client + deterministic fallback. | Add eval harnesses & prompt/token cost benchmarking if targeting pure AI roles. |
-| **Growth Engineer** | **Moderate Match** | Strong technical product sense (`/demo` onboarding, ROI model), less focused on A/B growth funnels. | — |
+| **1. Integration Engineer** | **Strongest Match** | Combines enterprise Oracle Fusion HCM integration experience (REST APIs, effective dating, HCM Extracts, OIC) with Python/Django, Celery/Redis idempotency, SSRF-safe HMAC webhooks, and error classification. | Practice live non-Oracle vendor OAuth2/rate-limit edge cases (e.g., Workday/Finch/Merge). |
+| **2. Backend Engineer** | **Strongest Match** | End-to-end Django/DRF service architecture, multi-tenant isolation, PostgreSQL row locking & partial unique constraints, CSV/PDF security, and `95%` test coverage (`153` tests). | Deepen PostgreSQL `EXPLAIN ANALYZE` query tuning at >100k-row scale and async job offloading. |
+| **3. Founding Engineer** | **Strong Match** | Demonstrates 0-to-1 full-stack ownership across backend, React/TypeScript, Docker, 4 GitHub Actions CI workflows, Playwright E2E, and product/market documentation. | Gain live cloud deployment & production observability experience (AWS/GCP/Render, APM, TLS ops). |
+| **4. Oracle HCM Technical Consultant** | **Strongest Domain Match** | Directly bridges Oracle Fusion HCM data structures (Worker/Assignment/effective dating, OTBI/BIP/HDL) with modern Python automation and reconciliation tooling. | Highlight live project delivery separately from this independent synthetic-data platform. |
+| **5. AI Engineer — Enterprise Applications** | **Good Match (Requires Prep)** | Demonstrates grounded evidence-first architecture (`gather_investigation_evidence`), JSON schema validation, and deterministic fallback (`deterministic-evidence-analyzer`). | Build LLM evaluation harnesses, prompt/latency benchmarks with live APIs, and RAG/retrieval pipelines if targeting dedicated AI-engineer roles. |
+| **6. Growth Engineer** | **Moderate Match (Requires Prep)** | Shows product-onboarding instincts (`/demo` guided 6-stage flow, ROI framing, evaluator guide), which helps in PLG startups. | Add product analytics instrumentation, A/B experimentation, and conversion funnel experience. |
 
 ---
 
-## 2. How to Present HCM Intelligence & Answer Tough Questions
+## 2. How to Present HCM Intelligence
 
-- **Ownership Framing:** *"I built HCM Intelligence independently from scratch to solve a recurring enterprise HR problem I understood deeply from working with Oracle Fusion HCM data structures—silent cross-system drift between core HCM and downstream HRIS/payroll."*
-- **On Synthetic Data & Disabled Live Oracle (`ORACLE_HCM_ALLOW_LIVE=false`):** *"Enterprise HR systems contain sensitive PII. I intentionally gated live Oracle auth and built a deterministic 20k-employee synthetic generator + mock Oracle REST pagination so anyone can safely audit and reproduce the full pipeline without credentials or PII risk."*
-- **On Deterministic AI Fallback (`GEMINI_API_KEY=""`):** *"In HR data auditing, ungrounded LLM guesses are dangerous. The service gathers verifiable database evidence first, calls Gemini only when configured, and falls back deterministically—always labeling the execution mode transparently."*
-- **On Architectural Tradeoffs:** Be ready to explain why `EmployeeMatch` and `ReconciliationResult` are separated, why `dispatch_background_task` uses `select_for_update()` + partial unique constraints, and why `run-scan` is synchronous today vs. Celery-queued at >100k scale.
+- **Ownership Framing:** *"I built HCM Intelligence independently to solve a recurring enterprise HR problem I knew from Oracle Fusion HCM—silent cross-system drift between core HCM and downstream HRIS/payroll."*
+- **On Synthetic Data (`ORACLE_HCM_ALLOW_LIVE=false`):** *"Because HR data is sensitive PII, I intentionally gated live Oracle access and built a deterministic 20k-employee synthetic dataset so any evaluator can audit the full pipeline safely."*
+- **On Deterministic AI (`GEMINI_API_KEY=""`):** *"In HR auditing, ungrounded LLM guesses are risky. The investigation service gathers confirmed DB facts first, calls Gemini only when configured, and falls back deterministically."*
