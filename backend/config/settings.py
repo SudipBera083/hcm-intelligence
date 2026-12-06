@@ -6,6 +6,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -38,6 +39,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "rest_framework_simplejwt",
+    "rest_framework_simplejwt.token_blacklist",
     "django_filters",
     "drf_spectacular",
     # Local apps
@@ -92,10 +94,11 @@ if DB_ENGINE == "postgresql":
         }
     }
 else:
+    _sqlite_path = os.getenv("SQLITE_DB_PATH", "").strip()
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            "NAME": Path(_sqlite_path) if _sqlite_path else BASE_DIR / "db.sqlite3",
         }
     }
 
@@ -130,9 +133,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
-    "DEFAULT_PERMISSION_CLASSES": (
-        "rest_framework.permissions.IsAuthenticated",
-    ),
+    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_THROTTLE_CLASSES": (
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
@@ -151,12 +152,48 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+JWT_ACCESS_TOKEN_MINUTES = max(5, int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "30")))
+JWT_REFRESH_TOKEN_DAYS = max(1, int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "7")))
+
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(hours=8),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
-    "ROTATE_REFRESH_TOKENS": False,
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=JWT_ACCESS_TOKEN_MINUTES),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=JWT_REFRESH_TOKEN_DAYS),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
+
+
+def build_cache_config(env=None):
+    """Use shared RedisCache when configured; fall back to LocMemCache for isolated tests/dev."""
+    environ = os.environ if env is None else env
+    explicit_redis = (environ.get("REDIS_CACHE_URL") or environ.get("REDIS_URL") or "").strip()
+    broker_url = environ.get("CELERY_BROKER_URL", "").strip()
+    eager = environ.get("CELERY_TASK_ALWAYS_EAGER", "True").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+    redis_url = explicit_redis or (
+        broker_url if not eager and broker_url.startswith(("redis://", "rediss://")) else ""
+    )
+    if redis_url.startswith(("redis://", "rediss://")):
+        return {
+            "default": {
+                "BACKEND": "django.core.cache.backends.redis.RedisCache",
+                "LOCATION": redis_url,
+            }
+        }
+    return {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "hcm-intelligence-local",
+        }
+    }
+
+
+CACHES = build_cache_config()
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "HCM Intelligence API",
@@ -199,12 +236,52 @@ TASK_STALE_RUNNING_SECONDS = int(os.getenv("TASK_STALE_RUNNING_SECONDS", "1800")
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 CSRF_TRUSTED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
-    if origin.strip()
+    origin.strip() for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if origin.strip()
 ]
 
+INSECURE_SECRET_KEYS = {
+    "",
+    "dev-only-insecure-key-replace-in-production-hcm-intelligence",
+    "change-me-to-a-long-random-secret-key",
+    "secret",
+}
+
+
+def validate_production_settings(
+    *,
+    debug: bool,
+    secret_key: str,
+    allowed_hosts: list[str],
+    db_engine: str,
+    postgres_password: str,
+) -> None:
+    """Fail fast on insecure or incomplete configuration when DEBUG=False."""
+    if debug:
+        return
+    if secret_key in INSECURE_SECRET_KEYS or len(secret_key.strip()) < 32:
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY must be set to a strong >=32-character secret when DJANGO_DEBUG=False."
+        )
+    if not allowed_hosts or "*" in allowed_hosts:
+        raise ImproperlyConfigured(
+            "DJANGO_ALLOWED_HOSTS must list explicit hostnames (not empty or '*') when DJANGO_DEBUG=False."
+        )
+    if db_engine == "postgresql" and (
+        not postgres_password.strip() or postgres_password.strip() == "change-me"
+    ):
+        raise ImproperlyConfigured(
+            "POSTGRES_PASSWORD must be configured with a non-placeholder value when DB_ENGINE=postgresql and DJANGO_DEBUG=False."
+        )
+
+
 if not DEBUG:
+    validate_production_settings(
+        debug=DEBUG,
+        secret_key=SECRET_KEY,
+        allowed_hosts=ALLOWED_HOSTS,
+        db_engine=DB_ENGINE,
+        postgres_password=os.getenv("POSTGRES_PASSWORD", ""),
+    )
     SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").lower() in ("true", "1")
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

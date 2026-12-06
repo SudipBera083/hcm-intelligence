@@ -32,9 +32,7 @@ class DataSource(TimeStampedUUIDModel):
     name = models.CharField(max_length=150)
     source_type = models.CharField(max_length=32, choices=SourceType.choices)
     base_url = models.URLField(max_length=500, blank=True, default="")
-    auth_type = models.CharField(
-        max_length=32, choices=AuthType.choices, default=AuthType.NONE
-    )
+    auth_type = models.CharField(max_length=32, choices=AuthType.choices, default=AuthType.NONE)
     # Name of environment variable prefix (e.g., "ORACLE_HCM"), never raw secrets
     credential_env_prefix = models.CharField(max_length=100, blank=True, default="")
     config_json = models.JSONField(default=dict, blank=True)
@@ -75,12 +73,8 @@ class IntegrationExecution(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="integration_executions"
     )
-    data_source = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="executions"
-    )
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING
-    )
+    data_source = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="executions")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     duration_ms = models.PositiveIntegerField(default=0)
@@ -151,9 +145,7 @@ class BackgroundTaskRun(TimeStampedUUIDModel):
     celery_task_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
     task_name = models.CharField(max_length=100, db_index=True)
     idempotency_key = models.CharField(max_length=180, blank=True, default="", db_index=True)
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     retry_count = models.PositiveSmallIntegerField(default=0)
     max_retries = models.PositiveSmallIntegerField(default=3)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -205,9 +197,7 @@ class SyncSchedule(TimeStampedUUIDModel):
     data_source = models.OneToOneField(
         DataSource, on_delete=models.CASCADE, related_name="sync_schedule"
     )
-    frequency = models.CharField(
-        max_length=16, choices=Frequency.choices, default=Frequency.MANUAL
-    )
+    frequency = models.CharField(max_length=16, choices=Frequency.choices, default=Frequency.MANUAL)
     is_enabled = models.BooleanField(default=False)
     last_run_at = models.DateTimeField(null=True, blank=True)
     next_run_at = models.DateTimeField(null=True, blank=True)
@@ -263,9 +253,7 @@ class WebhookDelivery(TimeStampedUUIDModel):
     event_type = models.CharField(max_length=64)
     payload_json = models.JSONField(default=dict, blank=True)
     signature_header = models.CharField(max_length=128, blank=True, default="")
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     http_status = models.PositiveSmallIntegerField(null=True, blank=True)
     retry_count = models.PositiveSmallIntegerField(default=0)
     error_message = models.TextField(blank=True, default="")

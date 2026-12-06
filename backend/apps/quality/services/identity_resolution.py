@@ -51,12 +51,8 @@ def resolve_identities(
     """
     fields_to_match = match_fields or ["email", "full_name"]
 
-    emps_a = list(
-        Employee.objects.filter(organization=organization, data_source=source_a)
-    )
-    emps_b = list(
-        Employee.objects.filter(organization=organization, data_source=source_b)
-    )
+    emps_a = list(Employee.objects.filter(organization=organization, data_source=source_a))
+    emps_b = list(Employee.objects.filter(organization=organization, data_source=source_b))
 
     EmployeeMatch.objects.filter(
         organization=organization, source_a=source_a, source_b=source_b
@@ -69,7 +65,7 @@ def resolve_identities(
     dups_b = find_intra_source_duplicates(emps_b)
     duplicate_emp_ids = set()
 
-    for key, dup_list in dups_a.items():
+    for _key, dup_list in dups_a.items():
         for emp in dup_list[1:]:
             duplicate_emp_ids.add(emp.id)
             created_matches.append(
@@ -86,7 +82,7 @@ def resolve_identities(
                 )
             )
 
-    for key, dup_list in dups_b.items():
+    for _key, dup_list in dups_b.items():
         for emp in dup_list[1:]:
             duplicate_emp_ids.add(emp.id)
             created_matches.append(
@@ -184,9 +180,7 @@ def resolve_identities(
                     employee_a=emp_a,
                     employee_b=best_b,
                     employee_identifier=(
-                        emp_a.employee_number
-                        or best_b.employee_number
-                        or emp_a.external_record_id
+                        emp_a.employee_number or best_b.employee_number or emp_a.external_record_id
                     ),
                     match_type=EmployeeMatch.MatchType.FIELD_MATCH,
                     confidence_score=confidence,

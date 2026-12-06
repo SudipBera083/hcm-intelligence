@@ -40,8 +40,12 @@ class Command(BaseCommand):
     help = "Generate or safely clean up deterministic synthetic HR datasets for load testing."
 
     def add_arguments(self, parser):
-        parser.add_argument("--employees", type=int, default=1000, help="Total employees to generate.")
-        parser.add_argument("--organizations", type=int, default=5, help="Number of synthetic orgs.")
+        parser.add_argument(
+            "--employees", type=int, default=1000, help="Total employees to generate."
+        )
+        parser.add_argument(
+            "--organizations", type=int, default=5, help="Number of synthetic orgs."
+        )
         parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
         parser.add_argument(
             "--cleanup",
@@ -156,10 +160,18 @@ class Command(BaseCommand):
                     neg_sal = rng.random() < 0.02
                     bad_status = rng.random() < 0.02
 
-                    sal = Decimal("-1500.00") if neg_sal else Decimal(str(rng.randint(65, 195) * 1000))
+                    sal = (
+                        Decimal("-1500.00")
+                        if neg_sal
+                        else Decimal(str(rng.randint(65, 195) * 1000))
+                    )
                     dept = DEPARTMENTS[idx % len(DEPARTMENTS)]
                     status_val = "PENDING_UNKNOWN" if bad_status else "ACTIVE"
-                    email = f"invalid_{idx}" if bad_email else f"emp.{seed}.{org_idx}.{idx}@example.test"
+                    email = (
+                        f"invalid_{idx}"
+                        if bad_email
+                        else f"emp.{seed}.{org_idx}.{idx}@example.test"
+                    )
 
                     emp_batch.append(
                         Employee(

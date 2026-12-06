@@ -17,13 +17,18 @@ class EmployeeViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelViewSet):
     ordering_fields = ["employee_number", "full_name", "hire_date", "salary_amount", "synced_at"]
 
     def get_queryset(self):
-        qs = super().get_queryset().annotate(
-            open_validation_issues=Count(
-                "validation_results",
-                filter=Q(validation_results__status=ValidationResult.Status.OPEN),
-                distinct=True,
+        qs = (
+            super()
+            .get_queryset()
+            .annotate(
+                open_validation_issues=Count(
+                    "validation_results",
+                    filter=Q(validation_results__status=ValidationResult.Status.OPEN),
+                    distinct=True,
+                )
             )
-        ).order_by("employee_number", "id")
+            .order_by("employee_number", "id")
+        )
         if self.action == "retrieve":
             qs = qs.prefetch_related("assignments", "validation_results__rule")
         return qs

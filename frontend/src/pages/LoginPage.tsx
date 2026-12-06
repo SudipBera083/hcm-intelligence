@@ -44,9 +44,13 @@ export function LoginPage() {
 
   const fillDemo = () => {
     setIsRegister(false);
-    setUsername("demo");
-    setPassword("DemoPassword123!");
+    setUsername(import.meta.env.VITE_DEMO_USERNAME || "demo");
+    setPassword("");
     setError("");
+    addToast(
+      "Demo username filled. Enter the password configured in your local environment.",
+      "info"
+    );
   };
 
   return (

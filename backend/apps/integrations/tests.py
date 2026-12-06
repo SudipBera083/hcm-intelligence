@@ -19,7 +19,6 @@ from .models import (
 )
 from .tasks import dispatch_background_task, task_sync_data_source
 from .webhooks import (
-    compute_hmac_signature,
     dispatch_webhook_event,
     verify_hmac_signature,
 )
@@ -83,9 +82,7 @@ class DataSourceTests(APITestCase):
         res = self.client.post(reverse("datasource-test-connection", args=[ds.id]))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertFalse(res.data["success"])
-        self.assertEqual(
-            res.data["connection_status"], DataSource.ConnectionStatus.UNCONFIGURED
-        )
+        self.assertEqual(res.data["connection_status"], DataSource.ConnectionStatus.UNCONFIGURED)
 
     def test_oracle_live_auth_blocked_when_allow_live_false(self):
         ds = DataSource.objects.create(
@@ -106,9 +103,7 @@ class DataSourceTests(APITestCase):
             res = self.client.post(reverse("datasource-test-connection", args=[ds.id]))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertFalse(res.data["success"])
-        self.assertEqual(
-            res.data["connection_status"], DataSource.ConnectionStatus.UNCONFIGURED
-        )
+        self.assertEqual(res.data["connection_status"], DataSource.ConnectionStatus.UNCONFIGURED)
         self.assertNotIn("super-secret-password", str(res.data))
 
     def test_oracle_mocked_rest_sync_extracts_employees_and_assignments(self):
@@ -267,8 +262,13 @@ class Day4ReliabilityAndObservabilityTests(APITestCase):
         self.assertEqual(trig.status_code, status.HTTP_409_CONFLICT)
         self.assertTrue(trig.data["duplicate_prevented"])
 
-    @override_settings(CELERY_TASK_ALWAYS_EAGER=False, CELERY_BROKER_URL="redis://invalid-host:6399/0")
-    @patch("apps.integrations.tasks.task_sync_data_source.delay", side_effect=ConnectionError("Redis down"))
+    @override_settings(
+        CELERY_TASK_ALWAYS_EAGER=False, CELERY_BROKER_URL="redis://invalid-host:6399/0"
+    )
+    @patch(
+        "apps.integrations.tasks.task_sync_data_source.delay",
+        side_effect=ConnectionError("Redis down"),
+    )
     def test_failed_task_when_redis_unavailable_handles_gracefully(self, _mock_delay):
         task_run, created = dispatch_background_task(
             task_sync_data_source,
@@ -282,7 +282,10 @@ class Day4ReliabilityAndObservabilityTests(APITestCase):
         self.assertIn("Redis", task_run.error_message)
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
-    @patch("apps.integrations.tasks._run_sync_for_source", side_effect=RuntimeError("Transient failure"))
+    @patch(
+        "apps.integrations.tasks._run_sync_for_source",
+        side_effect=RuntimeError("Transient failure"),
+    )
     def test_celery_task_retry_and_max_retries_failure(self, _mock_run):
         task_run, _ = dispatch_background_task(
             task_sync_data_source,
@@ -336,12 +339,8 @@ class Day4ReliabilityAndObservabilityTests(APITestCase):
 
         # Verify HMAC verification helper
         sent_body = mock_post.call_args.kwargs["data"]
-        self.assertTrue(
-            verify_hmac_signature("top-secret-hmac", sent_body, d.signature_header)
-        )
-        self.assertFalse(
-            verify_hmac_signature("wrong-secret", sent_body, d.signature_header)
-        )
+        self.assertTrue(verify_hmac_signature("top-secret-hmac", sent_body, d.signature_header))
+        self.assertFalse(verify_hmac_signature("wrong-secret", sent_body, d.signature_header))
         # Ensure signing_secret is never exposed in API response
         ep_res = self.client.get(reverse("webhook-list"))
         self.assertNotIn("top-secret-hmac", str(ep_res.data))

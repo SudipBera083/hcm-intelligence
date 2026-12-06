@@ -88,30 +88,20 @@ class MockHRISConnector(BaseConnector):
         normalized: list[dict[str, Any]] = []
         for idx, rec in enumerate(raw_employees, start=1):
             salary_raw = rec.get("salary_amount")
-            salary_amount = (
-                Decimal(str(salary_raw)) if salary_raw not in (None, "") else None
-            )
+            salary_amount = Decimal(str(salary_raw)) if salary_raw not in (None, "") else None
 
             first_name = str(rec.get("first_name", ""))
             last_name = str(rec.get("last_name", ""))
-            full_name = str(
-                rec.get("full_name") or f"{first_name} {last_name}".strip()
-            )
+            full_name = str(rec.get("full_name") or f"{first_name} {last_name}".strip())
             normalized.append(
                 {
-                    "external_record_id": str(
-                        rec.get("external_record_id") or f"MOCK-{idx}"
-                    ),
-                    "employee_number": str(
-                        rec.get("employee_number") or f"EMP-MOCK-{idx}"
-                    ),
+                    "external_record_id": str(rec.get("external_record_id") or f"MOCK-{idx}"),
+                    "employee_number": str(rec.get("employee_number") or f"EMP-MOCK-{idx}"),
                     "first_name": first_name,
                     "last_name": last_name,
                     "full_name": full_name,
                     "email": str(rec.get("email", "")),
-                    "employment_status": str(
-                        rec.get("employment_status", "ACTIVE")
-                    ),
+                    "employment_status": str(rec.get("employment_status", "ACTIVE")),
                     "hire_date": _parse_date(rec.get("hire_date")),
                     "effective_date": _parse_date(rec.get("effective_date")),
                     "department": str(rec.get("department", "")),
@@ -128,20 +118,14 @@ class MockHRISConnector(BaseConnector):
                         asg.get("external_assignment_id") or f"MOCK-ASG-{idx}"
                     ),
                     "employee_external_id": str(asg.get("employee_external_id", "")),
-                    "assignment_number": str(
-                        asg.get("assignment_number") or f"ASG-MOCK-{idx}"
-                    ),
+                    "assignment_number": str(asg.get("assignment_number") or f"ASG-MOCK-{idx}"),
                     "assignment_status": str(asg.get("assignment_status", "ACTIVE")),
                     "job_title": str(asg.get("job_title", "")),
                     "department": str(asg.get("department", "")),
                     "legal_employer": str(asg.get("legal_employer", "")),
                     "location": str(asg.get("location", "")),
-                    "manager_employee_number": str(
-                        asg.get("manager_employee_number", "")
-                    ),
-                    "effective_start_date": _parse_date(
-                        asg.get("effective_start_date")
-                    ),
+                    "manager_employee_number": str(asg.get("manager_employee_number", "")),
+                    "effective_start_date": _parse_date(asg.get("effective_start_date")),
                     "effective_end_date": _parse_date(asg.get("effective_end_date")),
                     "is_primary": bool(asg.get("is_primary", True)),
                 }
@@ -432,7 +416,9 @@ class OracleFusionHCMConnector(BaseConnector):
                         "assignment_status": str(asg.get("AssignmentStatus") or ""),
                         "job_title": str(asg.get("JobTitle") or ""),
                         "department": str(asg.get("DepartmentName") or ""),
-                        "legal_employer": str(asg.get("LegalEntityName") or asg.get("LegalEmployer") or ""),
+                        "legal_employer": str(
+                            asg.get("LegalEntityName") or asg.get("LegalEmployer") or ""
+                        ),
                         "location": str(asg.get("LocationName") or ""),
                         "effective_start_date": _parse_iso_date(asg.get("EffectiveStartDate")),
                         "effective_end_date": _parse_iso_date(asg.get("EffectiveEndDate")),
@@ -448,6 +434,13 @@ class OracleFusionHCMConnector(BaseConnector):
         (or deterministic mocked Oracle REST pages when mock_mode=True).
         """
         cfg = data_source.config_json or {}
+        if (
+            cfg.get("synthetic_demo")
+            and Employee.objects.filter(
+                organization=data_source.organization, data_source=data_source
+            ).exists()
+        ):
+            return ExtractionResult(success=True, mode="synthetic_demo_snapshot")
         if cfg.get("mock_mode"):
             all_emps: list[dict[str, Any]] = []
             all_asgs: list[dict[str, Any]] = []
@@ -670,7 +663,5 @@ def get_connector(source_type: str) -> BaseConnector:
     }
     connector = mapping.get(source_type)
     if connector is None:
-        raise UnsupportedConnectorError(
-            f"Unsupported connector source_type '{source_type}'."
-        )
+        raise UnsupportedConnectorError(f"Unsupported connector source_type '{source_type}'.")
     return connector

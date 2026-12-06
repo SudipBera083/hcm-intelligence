@@ -1,5 +1,4 @@
 from django.contrib import admin
-from django.http import JsonResponse
 from django.urls import include, path
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -7,14 +6,13 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
-
-def health_check(_request):
-    return JsonResponse({"status": "ok", "service": "hcm-intelligence-backend"})
-
+from .health import liveness_check, readiness_check
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/health/", health_check, name="health_check"),
+    path("api/health/", liveness_check, name="health_check"),
+    path("api/health/live/", liveness_check, name="health_live"),
+    path("api/health/ready/", readiness_check, name="health_ready"),
     # API Documentation
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),

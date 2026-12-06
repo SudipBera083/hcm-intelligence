@@ -9,6 +9,9 @@ venv/
 __pycache__/
 *.py[cod]
 *.pyc
+.coverage
+htmlcov/
+coverage.xml
 
 # Node / Frontend
 node_modules/

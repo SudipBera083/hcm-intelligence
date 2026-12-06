@@ -251,7 +251,7 @@ class BeatDispatcherTests(TestCase):
             is_enabled=True,
             next_run_at=now - timedelta(minutes=2),
         )
-        sched_2 = SyncSchedule.objects.create(
+        SyncSchedule.objects.create(
             organization=self.org,
             data_source=self.ds_future,
             frequency=SyncSchedule.Frequency.DAILY,
@@ -372,9 +372,7 @@ class MonitoringAndRecoveryTests(APITestCase):
         self.assertEqual(fresh_a.status, BackgroundTaskRun.Status.RUNNING)
         self.assertEqual(stale_b.status, BackgroundTaskRun.Status.RUNNING)
         self.assertEqual(
-            AuditLog.objects.filter(
-                organization=self.org_a, action="STALE_TASK_RECOVERED"
-            ).count(),
+            AuditLog.objects.filter(organization=self.org_a, action="STALE_TASK_RECOVERED").count(),
             1,
         )
 

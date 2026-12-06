@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertOctagon,
   CheckCircle2,
@@ -18,112 +18,54 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { apiClient } from "../api/client";
+import { listDataSources } from "../api/integrations";
+import { getExecutiveAnalytics } from "../api/quality";
 import { LoadingState } from "../components/LoadingState";
 import { StatusBadge } from "../components/StatusBadge";
-import type { DataSource, PaginatedResponse } from "../types/api";
-
-interface ExecutiveAnalyticsPayload {
-  kpis: {
-    overall_data_quality_score: number;
-    integration_reliability_score: number;
-    open_critical_issues: number;
-    unresolved_discrepancies: number;
-    sla_compliance_percentage: number;
-  };
-  data_quality: {
-    total_employees: number;
-    valid_employees: number;
-    invalid_employees: number;
-    duplicate_employees: number;
-    missing_employees: number;
-  };
-  integration_analytics: {
-    total_executions: number;
-    successful_executions: number;
-    failed_executions: number;
-    partial_executions: number;
-    avg_duration_ms: number;
-    success_trend: Array<{ date: string; success_rate: number; total: number }>;
-  };
-  sla_monitoring: {
-    total_policies: number;
-    compliant_policies: number;
-    sla_compliance_percentage: number;
-    policies: Array<{
-      policy_id: string;
-      data_source: string;
-      configured_thresholds: {
-        max_duration_ms: number;
-        max_sync_interval_hours: number;
-        max_failure_rate_pct: number;
-      };
-      observed_performance: {
-        avg_duration_ms: number;
-        failure_rate_pct: number;
-      };
-      is_compliant: boolean;
-      violations: string[];
-    }>;
-  };
-  root_cause_analytics: {
-    by_category: Array<{ category: string; count: number }>;
-  };
-  highest_risk_discrepancies: Array<{
-    id: string;
-    employee_identifier: string;
-    affected_field: string;
-    mismatch_type: string;
-    sources: string;
-    status: string;
-    severity: string;
-    occurrence_count: number;
-    risk_score: number;
-    score_explanation: string;
-  }>;
-  historical_quality_trend: Array<{
-    date: string;
-    overall_score: number;
-  }>;
-}
+import { useAsyncQuery } from "../hooks/useAsyncQuery";
+import type { ExecutiveAnalyticsParams } from "../types/api";
 
 export function ExecutiveAnalyticsPage() {
-  const [data, setData] = useState<ExecutiveAnalyticsPayload | null>(null);
-  const [sources, setSources] = useState<DataSource[]>([]);
   const [dataSource, setDataSource] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    apiClient
-      .get<PaginatedResponse<DataSource>>("/data-sources/")
-      .then((res) => setSources(res.data.results))
-      .catch(() => {});
-  }, []);
+  const { data: sourcesData } = useAsyncQuery(
+    (signal) => listDataSources(signal),
+    []
+  );
+  const sources = sourcesData?.results ?? [];
 
-  useEffect(() => {
-    let mounted = true;
-    setLoading(true);
-    const params: Record<string, string> = {};
-    if (dataSource) params.data_source = dataSource;
-    if (startDate) params.start_date = startDate;
-    if (endDate) params.end_date = endDate;
+  const { data, loading, error, refetch } = useAsyncQuery(
+    (signal) => {
+      const params: ExecutiveAnalyticsParams = {};
+      if (dataSource) params.data_source = dataSource;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+      return getExecutiveAnalytics(params, signal);
+    },
+    [dataSource, startDate, endDate],
+    { keepPreviousData: true }
+  );
 
-    apiClient
-      .get<ExecutiveAnalyticsPayload>("/analytics/executive/", { params })
-      .then((res) => {
-        if (mounted) setData(res.data);
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [dataSource, startDate, endDate]);
+  if (loading) return <LoadingState rows={6} />;
 
-  if (loading || !data) return <LoadingState rows={6} />;
+  if (error || !data) {
+    return (
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+        <span>
+          {error ? "Failed to load executive analytics." : "Unable to load executive analytics."}
+        </span>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200 dark:hover:bg-rose-900"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   const kpis = [
     { label: "Data Quality Score", value: `${data.kpis.overall_data_quality_score}%`, icon: CheckCircle2 },

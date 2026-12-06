@@ -5,6 +5,7 @@ from .views import (
     AIInvestigationViewSet,
     DashboardSummaryView,
     DataDriftRecordViewSet,
+    DemoWorkflowStatusView,
     EmployeeMatchViewSet,
     ExecutiveAnalyticsView,
     IntegrationSLAPolicyViewSet,
@@ -30,6 +31,7 @@ router.register("sla-policies", IntegrationSLAPolicyViewSet, basename="slapolicy
 
 urlpatterns = [
     path("dashboard/summary/", DashboardSummaryView.as_view(), name="dashboard-summary"),
+    path("demo/workflow/", DemoWorkflowStatusView.as_view(), name="demo-workflow"),
     path("analytics/executive/", ExecutiveAnalyticsView.as_view(), name="executive-analytics"),
     path(
         "reports/export/<str:report_type>/",

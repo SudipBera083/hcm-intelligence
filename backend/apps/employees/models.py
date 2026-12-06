@@ -11,9 +11,7 @@ class Employee(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="employees"
     )
-    data_source = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="employees"
-    )
+    data_source = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="employees")
     external_record_id = models.CharField(max_length=120)
     # Intentionally nullable/blankable to allow capturing & flagging invalid source records
     employee_number = models.CharField(max_length=100, blank=True, default="", db_index=True)
@@ -25,9 +23,7 @@ class Employee(TimeStampedUUIDModel):
     hire_date = models.DateField(null=True, blank=True)
     effective_date = models.DateField(null=True, blank=True)
     department = models.CharField(max_length=150, blank=True, default="")
-    salary_amount = models.DecimalField(
-        max_digits=14, decimal_places=2, null=True, blank=True
-    )
+    salary_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     salary_currency = models.CharField(max_length=10, blank=True, default="USD")
     raw_payload_json = models.JSONField(default=dict, blank=True)
     synced_at = models.DateTimeField(null=True, blank=True)
@@ -59,9 +55,7 @@ class Assignment(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="assignments"
     )
-    employee = models.ForeignKey(
-        Employee, on_delete=models.CASCADE, related_name="assignments"
-    )
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="assignments")
     data_source = models.ForeignKey(
         DataSource, on_delete=models.CASCADE, related_name="assignments"
     )

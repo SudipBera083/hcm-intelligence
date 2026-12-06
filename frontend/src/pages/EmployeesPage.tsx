@@ -1,68 +1,49 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronLeft, ChevronRight, Search, Users, X } from "lucide-react";
-import { apiClient } from "../api/client";
+import { getEmployeeDetail, listEmployees } from "../api/employees";
+import { listDataSources } from "../api/integrations";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../context/ToastContext";
-import type {
-  DataSource,
-  EmployeeDetail,
-  EmployeeRecord,
-  PaginatedResponse,
-} from "../types/api";
+import { useAsyncQuery } from "../hooks/useAsyncQuery";
+import type { EmployeeDetail, EmployeeListParams } from "../types/api";
 
 export function EmployeesPage() {
   const { addToast } = useToast();
-  const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
-  const [sources, setSources] = useState<DataSource[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<EmployeeDetail | null>(null);
 
-  useEffect(() => {
-    apiClient
-      .get<PaginatedResponse<DataSource>>("/data-sources/")
-      .then((res) => setSources(res.data.results))
-      .catch(() => {});
-  }, []);
+  const { data: sourcesData } = useAsyncQuery(
+    (signal) => listDataSources(signal),
+    []
+  );
+  const sources = sourcesData?.results ?? [];
 
-  useEffect(() => {
-    let mounted = true;
-    setLoading(true);
-    const params: Record<string, string | number> = { page };
-    if (search.trim()) params.search = search.trim();
-    if (sourceFilter) params.data_source = sourceFilter;
-    if (statusFilter) params.employment_status = statusFilter;
-
-    apiClient
-      .get<PaginatedResponse<EmployeeRecord>>("/employees/", { params })
-      .then((res) => {
-        if (mounted) {
-          setEmployees(res.data.results);
-          setTotalCount(res.data.count);
-        }
-      })
-      .catch(() => {
-        if (mounted) addToast("Failed to fetch employee records.", "error");
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [page, search, sourceFilter, statusFilter]);
+  const { data: employeesData, loading } = useAsyncQuery(
+    (signal) => {
+      const params: EmployeeListParams = { page };
+      if (search.trim()) params.search = search.trim();
+      if (sourceFilter) params.data_source = sourceFilter;
+      if (statusFilter) params.employment_status = statusFilter;
+      return listEmployees(params, signal);
+    },
+    [page, search, sourceFilter, statusFilter],
+    {
+      keepPreviousData: true,
+      onError: () => addToast("Failed to fetch employee records.", "error"),
+    }
+  );
+  const employees = employeesData?.results ?? [];
+  const totalCount = employeesData?.count ?? 0;
 
   const openDetail = async (id: string) => {
     try {
-      const res = await apiClient.get<EmployeeDetail>(`/employees/${id}/`);
-      setSelected(res.data);
+      const detail = await getEmployeeDetail(id);
+      setSelected(detail);
     } catch {
       addToast("Failed to load employee details.", "error");
     }
@@ -134,13 +115,13 @@ export function EmployeesPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-3">Employee ID</th>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Department</th>
-                  <th className="px-4 py-3">Source</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Issues</th>
+                  <th scope="col" className="px-4 py-3">Employee ID</th>
+                  <th scope="col" className="px-4 py-3">Name</th>
+                  <th scope="col" className="px-4 py-3">Email</th>
+                  <th scope="col" className="px-4 py-3">Department</th>
+                  <th scope="col" className="px-4 py-3">Source</th>
+                  <th scope="col" className="px-4 py-3">Status</th>
+                  <th scope="col" className="px-4 py-3">Issues</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

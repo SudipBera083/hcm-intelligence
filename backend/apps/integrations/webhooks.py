@@ -37,9 +37,7 @@ WEBHOOK_EVENTS = (
 
 
 def compute_hmac_signature(secret: str, payload_bytes: bytes) -> str:
-    digest = hmac.new(
-        secret.encode("utf-8"), payload_bytes, hashlib.sha256
-    ).hexdigest()
+    digest = hmac.new(secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
 
 
@@ -79,7 +77,8 @@ def validate_webhook_url(url: str) -> str:
 
     if (
         not hostname_no_zone
-        or hostname_no_zone in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal")
+        or hostname_no_zone
+        in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal")
         or hostname_no_zone.endswith(".local")
         or hostname_no_zone.endswith(".internal")
     ):
@@ -89,7 +88,9 @@ def validate_webhook_url(url: str) -> str:
     try:
         ip_obj = ipaddress.ip_address(hostname_no_zone)
         if _is_forbidden_ip(ip_obj):
-            raise ValueError("Webhook URL cannot target private, loopback, or reserved IP addresses.")
+            raise ValueError(
+                "Webhook URL cannot target private, loopback, or reserved IP addresses."
+            )
         return url
     except ValueError as exc:
         if "Webhook URL cannot" in str(exc):
@@ -152,7 +153,9 @@ def deliver_webhook(delivery: WebhookDelivery, max_attempts: int = 3) -> Webhook
             )
             last_status = resp.status_code
             if 300 <= resp.status_code < 400:
-                last_error = f"Redirect response (HTTP {resp.status_code}) blocked for SSRF protection."
+                last_error = (
+                    f"Redirect response (HTTP {resp.status_code}) blocked for SSRF protection."
+                )
             elif 200 <= resp.status_code < 300:
                 delivery.status = WebhookDelivery.Status.DELIVERED
                 delivery.http_status = resp.status_code
@@ -181,9 +184,7 @@ def dispatch_webhook_event(
     Create and deliver webhook notifications for all active endpoints
     subscribed to `event_type` within `organization`.
     """
-    endpoints = WebhookEndpoint.objects.filter(
-        organization=organization, is_active=True
-    )
+    endpoints = WebhookEndpoint.objects.filter(organization=organization, is_active=True)
     deliveries: list[WebhookDelivery] = []
     envelope = {
         "event": event_type,

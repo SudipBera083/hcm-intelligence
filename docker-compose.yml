@@ -34,13 +34,28 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: ./backend
+    restart: "no"
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    env_file:
+      - .env
+    environment:
+      DB_ENGINE: postgresql
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      ORACLE_HCM_ALLOW_LIVE: "false"
+    networks:
+      - hcm_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build:
       context: ./backend
     restart: unless-stopped
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py runserver 0.0.0.0:8000"
     env_file:
       - .env
     environment:
@@ -56,12 +71,14 @@ services:
     networks:
       - hcm_internal
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/schema/')\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready/')\""]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -84,6 +101,8 @@ services:
     networks:
       - hcm_internal
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -109,6 +128,8 @@ services:
     networks:
       - hcm_internal
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:

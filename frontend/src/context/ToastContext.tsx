@@ -33,29 +33,36 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ addToast }}>
       {children}
-      <div className="fixed right-4 bottom-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className="fixed right-4 bottom-4 z-50 flex flex-col gap-2 max-w-sm"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.type === "error" ? "alert" : "status"}
             className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm shadow-lg dark:border-slate-800 dark:bg-slate-900"
           >
             {toast.type === "success" && (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+              <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
             )}
             {toast.type === "error" && (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+              <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
             )}
             {toast.type === "info" && (
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+              <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
             )}
             <span className="flex-1 text-slate-700 dark:text-slate-200">
               {toast.message}
             </span>
             <button
+              type="button"
+              aria-label="Dismiss notification"
               onClick={() => removeToast(toast.id)}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:text-slate-200"
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
         ))}

@@ -24,11 +24,7 @@ def task_run_validation_scan(
 ):
     def _run():
         org = Organization.objects.get(id=organization_id)
-        ds = (
-            DataSource.objects.get(id=data_source_id, organization=org)
-            if data_source_id
-            else None
-        )
+        ds = DataSource.objects.get(id=data_source_id, organization=org) if data_source_id else None
         summary = run_validation_scan(org, data_source=ds)
         critical_count = summary.get("by_severity", {}).get("CRITICAL", 0)
         if critical_count > 0:
@@ -99,9 +95,7 @@ def task_run_ai_investigation(
         evidence = gather_investigation_evidence(org, target_type, target_id)
         evidence["organization"] = org.name
         evidence["prompt_summary"] = prompt_summary
-        analysis = GeminiInvestigationService.analyze_issue(
-            title, evidence, issue_type=issue_type
-        )
+        analysis = GeminiInvestigationService.analyze_issue(title, evidence, issue_type=issue_type)
         inv = AIInvestigation.objects.create(
             organization=org,
             title=title,
@@ -136,9 +130,7 @@ def task_run_ai_investigation(
 
 
 @shared_task(bind=True, max_retries=3)
-def task_generate_pdf_report(
-    self, task_run_id: str, organization_id: str, report_type: str
-):
+def task_generate_pdf_report(self, task_run_id: str, organization_id: str, report_type: str):
     def _run():
         org = Organization.objects.get(id=organization_id)
         pdf_bytes = build_pdf_report(org, report_type)

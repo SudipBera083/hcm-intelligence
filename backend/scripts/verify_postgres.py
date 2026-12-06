@@ -17,6 +17,7 @@ import django
 django.setup()
 
 from django.db import connection, transaction
+
 from apps.accounts.models import Organization, User
 from apps.employees.models import Employee
 from apps.integrations.models import DataSource
@@ -38,7 +39,7 @@ def main() -> None:
             industry="HR Tech",
             plan_tier=Organization.PlanTier.ENTERPRISE,
         )
-        user_a = User.objects.create_user(
+        User.objects.create_user(
             username=f"verify_user_a_{suffix}",
             email=f"verify_a_{suffix}@example.com",
             password="VerifyPass123!",

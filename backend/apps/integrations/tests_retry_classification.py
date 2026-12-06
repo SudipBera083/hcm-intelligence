@@ -296,9 +296,9 @@ class TaskRetryClassificationTests(TestCase):
                 "postgresql://***@db-host:5432/hcm_db",
             ),
             (
-                "Upstream rejected AIzaSySyntheticTestKey1234567890",
-                "AIzaSySyntheticTestKey1234567890",
-                "[REDACTED_TOKEN]",
+                "Upstream rejected api_key=TEST_GEMINI_API_KEY_NOT_REAL",
+                "TEST_GEMINI_API_KEY_NOT_REAL",
+                "api_key=***",
             ),
             (
                 "Authorization: syn_raw_header_token_999 rejected on /sync",
@@ -311,9 +311,9 @@ class TaskRetryClassificationTests(TestCase):
                 "HTTPS://***@api.example.com/v1/employees",
             ),
             (
-                "Upstream key sk-syntheticTestKey1234567890 failed",
-                "sk-syntheticTestKey1234567890",
-                "[REDACTED_TOKEN]",
+                "Upstream key Bearer TEST_OPENAI_API_KEY_NOT_REAL failed",
+                "TEST_OPENAI_API_KEY_NOT_REAL",
+                "Bearer ***",
             ),
         ]
         for raw_msg, secret_fragment, expected_redacted in synthetic_cases:
@@ -399,13 +399,13 @@ class TaskRetryClassificationTests(TestCase):
         )
 
         pretty_json = (
-            '{\n'
+            "{\n"
             '  "access_token": "syn_pretty_123",\n'
             '  "client_secret": "syn_pretty_456",\n'
             '  "refresh_token": "syn_rt_789",\n'
             '  "id_token": "syn_id_101",\n'
             '  "password": "syn pretty secret"\n'
-            '}'
+            "}"
         )
         cleaned_pretty = _sanitize_error_detail(RuntimeError(pretty_json))
         for secret_val in (
@@ -429,7 +429,11 @@ class TaskRetryClassificationTests(TestCase):
                 "syn_cs_2",
                 "api-key=***&client-secret=***&secret-key=***&auth-token=***",
             ),
-            ('{"authorization": "syn_json_raw_token_999"}', "syn_json_raw_token_999", '"authorization": "***"'),
+            (
+                '{"authorization": "syn_json_raw_token_999"}',
+                "syn_json_raw_token_999",
+                '"authorization": "***"',
+            ),
         ]
         for raw_msg, secret_fragment, expected_fragment in synthetic_secret_cases:
             cleaned = _sanitize_error_detail(RuntimeError(raw_msg))
@@ -456,7 +460,9 @@ class TaskRetryClassificationTests(TestCase):
 
         for trans_code in (408, 409, 429, 500, 502, 503):
             resp = MagicMock(status_code=trans_code)
-            is_t, label = classify_task_exception(requests.HTTPError(str(trans_code), response=resp))
+            is_t, label = classify_task_exception(
+                requests.HTTPError(str(trans_code), response=resp)
+            )
             self.assertTrue(is_t, msg=f"HTTP {trans_code} must be transient")
             self.assertEqual(label, f"TRANSIENT_HTTP_{trans_code}")
 
@@ -466,7 +472,9 @@ class TaskRetryClassificationTests(TestCase):
             classification="PERMANENT_MISSING_RESOURCE",
             is_transient=False,
         )
-        self.assertEqual(classify_task_exception(perm_wrapped), (False, "PERMANENT_MISSING_RESOURCE"))
+        self.assertEqual(
+            classify_task_exception(perm_wrapped), (False, "PERMANENT_MISSING_RESOURCE")
+        )
 
         trans_wrapped = SanitizedTaskError(
             "[TRANSIENT_INFRASTRUCTURE] ConnectionError: redis://***@broker:6379/0",
@@ -479,7 +487,9 @@ class TaskRetryClassificationTests(TestCase):
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_MAX_RETRIES=3)
     def test_celery_result_backend_and_worker_propagation_never_expose_raw_secrets(self):
         raw_secret = "syn_celery_super_secret_98765"
-        raw_url_secret = f"https://svc_user:{raw_secret}@api.example.com/v1?access_token={raw_secret}"
+        raw_url_secret = (
+            f"https://svc_user:{raw_secret}@api.example.com/v1?access_token={raw_secret}"
+        )
         observed_retry_exc = []
         original_retry = task_sync_data_source.retry
 
@@ -606,16 +616,16 @@ class TaskRetryClassificationTests(TestCase):
                 mock_self.request.id = f"celery-{late_mode}"
                 mock_self.request.retries = 0
 
-                def _slow_fn():
+                def _slow_fn(run_id=task_run.id, mode=late_mode):
                     # Backdate started_at so stale recovery marks row FAILED mid-execution
-                    BackgroundTaskRun.objects.filter(id=task_run.id).update(
+                    BackgroundTaskRun.objects.filter(id=run_id).update(
                         started_at=timezone.now() - timedelta(hours=2)
                     )
                     recovered = recover_stale_running_tasks(
                         organization=self.org_a, stale_after_seconds=1800
                     )
                     self.assertEqual(len(recovered), 1)
-                    if late_mode == "fail":
+                    if mode == "fail":
                         raise TimeoutError("Late worker timeout")
                     return {"status": "SUCCESS", "records_extracted": 99}
 
@@ -655,7 +665,9 @@ class TaskRetryClassificationTests(TestCase):
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_MAX_RETRIES=3)
     def test_extraction_tasks_enforce_tenant_isolation_and_supported_connectors(self):
         self.assertIsInstance(get_connector(DataSource.SourceType.MOCK_HRIS), MockHRISConnector)
-        self.assertIsInstance(get_connector(DataSource.SourceType.GENERIC_REST), GenericRESTConnector)
+        self.assertIsInstance(
+            get_connector(DataSource.SourceType.GENERIC_REST), GenericRESTConnector
+        )
         self.assertIsInstance(
             get_connector(DataSource.SourceType.ORACLE_FUSION_HCM), OracleFusionHCMConnector
         )

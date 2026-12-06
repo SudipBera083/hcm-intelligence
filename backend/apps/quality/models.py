@@ -32,9 +32,7 @@ class ValidationRule(TimeStampedUUIDModel):
     category = models.CharField(
         max_length=32, choices=Category.choices, default=Category.COMPLETENESS
     )
-    severity = models.CharField(
-        max_length=20, choices=Severity.choices, default=Severity.HIGH
-    )
+    severity = models.CharField(max_length=20, choices=Severity.choices, default=Severity.HIGH)
     target_field = models.CharField(max_length=80)
     rule_config_json = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
@@ -77,19 +75,13 @@ class ValidationResult(TimeStampedUUIDModel):
         null=True,
         blank=True,
     )
-    rule = models.ForeignKey(
-        ValidationRule, on_delete=models.CASCADE, related_name="results"
-    )
+    rule = models.ForeignKey(ValidationRule, on_delete=models.CASCADE, related_name="results")
     employee_identifier = models.CharField(max_length=120, db_index=True)
-    severity = models.CharField(
-        max_length=20, choices=ValidationRule.Severity.choices
-    )
+    severity = models.CharField(max_length=20, choices=ValidationRule.Severity.choices)
     error_description = models.TextField()
     field_name = models.CharField(max_length=80, blank=True, default="")
     actual_value = models.CharField(max_length=255, blank=True, default="")
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.OPEN
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
     detected_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -123,9 +115,7 @@ class ReconciliationJob(TimeStampedUUIDModel):
     source_b = models.ForeignKey(
         DataSource, on_delete=models.CASCADE, related_name="reconciliation_jobs_as_b"
     )
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     total_compared = models.PositiveIntegerField(default=0)
     matched_count = models.PositiveIntegerField(default=0)
     mismatch_count = models.PositiveIntegerField(default=0)
@@ -174,9 +164,7 @@ class ReconciliationResult(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="reconciliation_results"
     )
-    job = models.ForeignKey(
-        ReconciliationJob, on_delete=models.CASCADE, related_name="results"
-    )
+    job = models.ForeignKey(ReconciliationJob, on_delete=models.CASCADE, related_name="results")
     employee_identifier = models.CharField(max_length=120, db_index=True)
     mismatch_type = models.CharField(max_length=32, choices=MismatchType.choices)
     field_name = models.CharField(max_length=80, blank=True, default="")
@@ -255,9 +243,7 @@ class AIInvestigation(TimeStampedUUIDModel):
     confidence = models.CharField(
         max_length=10, choices=Confidence.choices, default=Confidence.MEDIUM
     )
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     model_used = models.CharField(max_length=80, blank=True, default="")
     prompt_summary = models.TextField(blank=True, default="")
     investigation_summary = models.TextField(blank=True, default="")
@@ -304,12 +290,8 @@ class EmployeeMatch(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="employee_matches"
     )
-    source_a = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="matches_as_a"
-    )
-    source_b = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="matches_as_b"
-    )
+    source_a = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="matches_as_a")
+    source_b = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="matches_as_b")
     employee_a = models.ForeignKey(
         Employee,
         on_delete=models.CASCADE,
@@ -356,12 +338,8 @@ class DataDriftRecord(TimeStampedUUIDModel):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="drift_records"
     )
-    source_a = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="drift_as_a"
-    )
-    source_b = models.ForeignKey(
-        DataSource, on_delete=models.CASCADE, related_name="drift_as_b"
-    )
+    source_a = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="drift_as_a")
+    source_b = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="drift_as_b")
     employee_identifier = models.CharField(max_length=120, db_index=True)
     affected_field = models.CharField(max_length=80, db_index=True)
     mismatch_type = models.CharField(max_length=32)
@@ -369,9 +347,7 @@ class DataDriftRecord(TimeStampedUUIDModel):
     last_detected_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True)
     occurrence_count = models.PositiveIntegerField(default=1)
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.OPEN
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
     severity = models.CharField(
         max_length=20,
         choices=ValidationRule.Severity.choices,
@@ -414,9 +390,7 @@ class IntegrationSLAPolicy(TimeStampedUUIDModel):
     )
     max_duration_ms = models.PositiveIntegerField(default=30000)
     max_sync_interval_hours = models.PositiveIntegerField(default=24)
-    max_failure_rate_pct = models.DecimalField(
-        max_digits=5, decimal_places=2, default=5.00
-    )
+    max_failure_rate_pct = models.DecimalField(max_digits=5, decimal_places=2, default=5.00)
     is_active = models.BooleanField(default=True)
 
     class Meta:

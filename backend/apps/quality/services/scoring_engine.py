@@ -88,8 +88,7 @@ def calculate_quality_scores(organization) -> dict[str, Any]:
     )
     duplicate_emp_count = (
         open_val_base.filter(
-            Q(rule__rule_code="VAL-002")
-            | Q(rule__category=ValidationRule.Category.CONSISTENCY)
+            Q(rule__rule_code="VAL-002") | Q(rule__category=ValidationRule.Category.CONSISTENCY)
         )
         .values("employee_id")
         .distinct()

@@ -1,0 +1,178 @@
+name: Docker Build & Deployment Simulation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  docker-build-and-runtime:
+    name: Production Image Build, Security Inspection & Runtime Simulation
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production backend image (no publish)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false
+          load: true
+          tags: hcm-intelligence-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Inspect production image metadata and security posture
+        run: |
+          set -euo pipefail
+          IMAGE="hcm-intelligence-backend:ci"
+          USER_VAL=$(docker image inspect "$IMAGE" --format '{{.Config.User}}')
+          STOP_VAL=$(docker image inspect "$IMAGE" --format '{{.Config.StopSignal}}')
+          CMD_VAL=$(docker image inspect "$IMAGE" --format '{{json .Config.Cmd}}')
+          HC_VAL=$(docker image inspect "$IMAGE" --format '{{json .Config.Healthcheck.Test}}')
+
+          test "$USER_VAL" = "appuser"
+          test "$STOP_VAL" = "SIGTERM"
+          echo "$CMD_VAL" | grep -q "gunicorn"
+          echo "$HC_VAL" | grep -q "/api/health/"
+
+          docker run --rm --entrypoint="" "$IMAGE" sh -c '
+            set -eu
+            test "$(id -u)" = "1001"
+            python --version | grep -q "Python 3.12"
+            gunicorn --version >/dev/null
+            test ! -e /app/.env
+            test ! -e /app/db.sqlite3
+            test ! -d /app/.venv
+            if python -c "import ruff" 2>/dev/null; then exit 1; fi
+            if python -c "import pip_audit" 2>/dev/null; then exit 1; fi
+          '
+
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-compose-validation-password
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+
+      - name: Run isolated container deployment simulation
+        env:
+          CI_SECRET_KEY: ci-docker-runtime-secret-key-at-least-32-chars
+          CI_PG_PASSWORD: ci-docker-pg-runtime-password
+          CI_DEMO_PASSWORD: ci-docker-demo-runtime-password
+        run: |
+          set -euo pipefail
+          IMAGE="hcm-intelligence-backend:ci"
+          docker network create hcm-ci-net
+
+          docker run -d --name hcm-ci-pg --network hcm-ci-net \
+            -e POSTGRES_DB=hcm_intelligence \
+            -e POSTGRES_USER=hcm_user \
+            -e POSTGRES_PASSWORD="$CI_PG_PASSWORD" \
+            postgres:16-alpine
+
+          docker run -d --name hcm-ci-redis --network hcm-ci-net \
+            redis:7-alpine
+
+          for i in $(seq 1 30); do
+            if docker exec hcm-ci-pg pg_isready -U hcm_user -d hcm_intelligence >/dev/null 2>&1 \
+               && docker exec hcm-ci-redis redis-cli ping | grep -q PONG; then
+              break
+            fi
+            sleep 1
+          done
+
+          COMMON_ENV=(
+            -e DJANGO_SECRET_KEY="$CI_SECRET_KEY"
+            -e DJANGO_DEBUG=False
+            -e DJANGO_ALLOWED_HOSTS="127.0.0.1,localhost"
+            -e DB_ENGINE=postgresql
+            -e POSTGRES_DB=hcm_intelligence
+            -e POSTGRES_USER=hcm_user
+            -e POSTGRES_PASSWORD="$CI_PG_PASSWORD"
+            -e POSTGRES_HOST=hcm-ci-pg
+            -e POSTGRES_PORT=5432
+            -e CELERY_BROKER_URL=redis://hcm-ci-redis:6379/0
+            -e CELERY_RESULT_BACKEND=redis://hcm-ci-redis:6379/0
+            -e CELERY_TASK_ALWAYS_EAGER=False
+            -e SECURE_SSL_REDIRECT=False
+            -e ORACLE_HCM_ALLOW_LIVE=false
+            -e GEMINI_API_KEY=
+          )
+
+          # One-shot migration container
+          docker run --rm --network hcm-ci-net "${COMMON_ENV[@]}" "$IMAGE" \
+            python manage.py migrate --noinput
+
+          # Synthetic demo provisioning (500 employees)
+          docker run --rm --network hcm-ci-net "${COMMON_ENV[@]}" \
+            -e ALLOW_DEMO_ACCOUNT_INIT=true \
+            -e DEMO_ADMIN_PASSWORD="$CI_DEMO_PASSWORD" \
+            "$IMAGE" \
+            python manage.py generate_enterprise_demo --employees 500 --seed 42 >/dev/null
+
+          # Start Gunicorn backend, Celery worker, and Celery Beat
+          docker run -d --name hcm-ci-backend --network hcm-ci-net -p 127.0.0.1:8000:8000 \
+            "${COMMON_ENV[@]}" "$IMAGE"
+
+          docker run -d --name hcm-ci-worker --network hcm-ci-net \
+            "${COMMON_ENV[@]}" "$IMAGE" \
+            celery -A config worker --loglevel=info --concurrency=2
+
+          docker run -d --name hcm-ci-beat --network hcm-ci-net \
+            "${COMMON_ENV[@]}" "$IMAGE" \
+            celery -A config beat --loglevel=info
+
+          # Wait for /api/health/live/ and /api/health/ready/
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/health/live/ | grep -q '"ok"' \
+               && curl -fsS http://127.0.0.1:8000/api/health/ready/ | grep -q '"ready"'; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:8000/api/health/ready/ | grep -q '"database": "ok"'
+          curl -fsS http://127.0.0.1:8000/api/health/ready/ | grep -q '"redis": "ok"'
+
+          # Verify JWT auth, synthetic Northstar demo API, and Celery worker registration
+          TOKEN=$(python3 -c '
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              "http://127.0.0.1:8000/api/v1/auth/login/",
+              data=json.dumps({"username": "demo_northstar_global_enterpr", "password": os.environ["CI_DEMO_PASSWORD"]}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          with urllib.request.urlopen(req, timeout=10) as resp:
+              print(json.loads(resp.read())["access"])
+          ')
+
+          python3 -c '
+          import json, sys, urllib.request
+          token = sys.argv[1]
+          for url, key in [
+              ("http://127.0.0.1:8000/api/v1/demo/workflow/", "Northstar Global Enterprises"),
+              ("http://127.0.0.1:8000/api/v1/monitoring/summary/", "active_workers"),
+          ]:
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  body = resp.read().decode()
+                  assert resp.status == 200 and key in body, f"Missing {key} in {url}"
+                  if key == "active_workers":
+                      assert json.loads(body)["active_workers"] >= 1, "No active Celery workers"
+          ' "$TOKEN"
+
+          # Verify graceful SIGTERM shutdown
+          docker stop -t 15 hcm-ci-beat hcm-ci-worker hcm-ci-backend
+
+      - name: Tear down simulation containers and network
+        if: always()
+        run: |
+          docker rm -f hcm-ci-beat hcm-ci-worker hcm-ci-backend hcm-ci-redis hcm-ci-pg 2>/dev/null || true
+          docker network rm hcm-ci-net 2>/dev/null || true

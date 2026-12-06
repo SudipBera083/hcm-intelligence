@@ -1,16 +1,20 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Database, Plus, RefreshCw, X } from "lucide-react";
-import { apiClient } from "../api/client";
+import {
+  createDataSource,
+  listDataSources,
+  syncDataSourceAsync,
+  testDataSourceConnection,
+} from "../api/integrations";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../context/ToastContext";
-import type { DataSource, PaginatedResponse } from "../types/api";
+import { useAsyncQuery } from "../hooks/useAsyncQuery";
+import type { DataSource } from "../types/api";
 
 export function DataSourcesPage() {
   const { addToast } = useToast();
-  const [sources, setSources] = useState<DataSource[]>([]);
-  const [loading, setLoading] = useState(true);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -20,32 +24,22 @@ export function DataSourcesPage() {
   const [baseUrl, setBaseUrl] = useState("");
   const [credentialEnvPrefix, setCredentialEnvPrefix] = useState("");
 
-  const loadSources = async () => {
-    setLoading(true);
-    try {
-      const res = await apiClient.get<PaginatedResponse<DataSource>>("/data-sources/");
-      setSources(res.data.results);
-    } catch {
-      addToast("Failed to load data sources.", "error");
-    } finally {
-      setLoading(false);
+  const { data, loading, refetch } = useAsyncQuery(
+    (signal) => listDataSources(signal),
+    [],
+    {
+      keepPreviousData: true,
+      onError: () => addToast("Failed to load data sources.", "error"),
     }
-  };
-
-  useEffect(() => {
-    loadSources();
-  }, []);
+  );
+  const sources = data?.results ?? [];
 
   const handleTestConnection = async (id: string) => {
     setTestingId(id);
     try {
-      const res = await apiClient.post<{
-        success: boolean;
-        connection_status: string;
-        message: string;
-      }>(`/data-sources/${id}/test-connection/`);
-      addToast(res.data.message, res.data.success ? "success" : "info");
-      await loadSources();
+      const res = await testDataSourceConnection(id);
+      addToast(res.message, res.success ? "success" : "info");
+      refetch();
     } catch {
       addToast("Connection test failed.", "error");
     } finally {
@@ -56,17 +50,14 @@ export function DataSourcesPage() {
   const handleSync = async (id: string) => {
     setSyncingId(id);
     try {
-      const res = await apiClient.post<{
-        duplicate_prevented: boolean;
-        task: { status: string; error_message?: string };
-      }>(`/data-sources/${id}/sync-async/`);
+      const res = await syncDataSourceAsync(id);
       addToast(
-        res.data.duplicate_prevented
+        res.duplicate_prevented
           ? "Sync already running for this data source."
-          : `Async sync ${res.data.task.status}.`,
-        res.data.task.status === "COMPLETED" ? "success" : "info"
+          : `Async sync ${res.task.status}.`,
+        res.task.status === "COMPLETED" ? "success" : "info"
       );
-      await loadSources();
+      refetch();
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 409) {
@@ -82,7 +73,7 @@ export function DataSourcesPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiClient.post("/data-sources/", {
+      await createDataSource({
         name,
         source_type: sourceType,
         base_url: baseUrl,
@@ -94,7 +85,7 @@ export function DataSourcesPage() {
       setName("");
       setBaseUrl("");
       setCredentialEnvPrefix("");
-      await loadSources();
+      refetch();
     } catch {
       addToast("Could not register data source.", "error");
     }

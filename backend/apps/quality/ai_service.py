@@ -38,9 +38,7 @@ VALID_ISSUE_TYPES = {
 }
 
 
-def gather_investigation_evidence(
-    organization, target_type: str, target_id: str
-) -> dict[str, Any]:
+def gather_investigation_evidence(organization, target_type: str, target_id: str) -> dict[str, Any]:
     """Collect structured, non-sensitive database evidence for AI or deterministic analysis."""
     ident = (target_id or "").strip()
 
@@ -276,9 +274,7 @@ def _deterministic_fallback(
     }
 
 
-def _validate_ai_payload(
-    parsed: Any, fallback_issue_type: str
-) -> dict[str, Any] | None:
+def _validate_ai_payload(parsed: Any, fallback_issue_type: str) -> dict[str, Any] | None:
     """Validate structured JSON returned by Gemini; return None if malformed."""
     if not isinstance(parsed, dict):
         return None

@@ -28,15 +28,21 @@ export interface DashboardSummary {
   organization: {
     id: string;
     name: string;
+    slug?: string;
+    industry?: string;
     plan_tier: string;
+    is_synthetic_demo?: boolean;
   };
   kpis: {
     total_employees: number;
     connected_sources: number;
     total_sources: number;
     validation_failures: number;
+    critical_issues?: number;
     reconciliation_mismatches: number;
+    pending_investigations?: number;
     data_quality_score: number;
+    last_successful_sync_at?: string | null;
   };
   quality_breakdown?: {
     overall_score: number;
@@ -48,6 +54,20 @@ export interface DashboardSummary {
   };
   validation_by_severity: Array<{ severity: string; count: number }>;
   mismatches_by_type: Array<{ type: string; count: number }>;
+  latest_reconciliation?: {
+    id: string;
+    name: string;
+    status: string;
+    source_a_name: string;
+    source_b_name: string;
+    total_compared: number;
+    matched_count: number;
+    mismatch_count: number;
+    missing_in_a_count: number;
+    missing_in_b_count: number;
+    duplicate_count: number;
+    completed_at: string | null;
+  } | null;
   integration_health: Array<{
     id: string;
     name: string;
@@ -55,7 +75,26 @@ export interface DashboardSummary {
     connection_status: string;
     last_synced_at: string | null;
     latest_execution_status: string | null;
+    latest_execution_completed_at?: string | null;
     latest_records_processed: number;
+    latest_error_message?: string;
+  }>;
+  recent_investigations?: Array<{
+    id: string;
+    title: string;
+    target_id: string;
+    issue_type: string;
+    severity: string;
+    confidence: string;
+    status: string;
+    model_used: string;
+    investigation_summary: string;
+    recommended_actions: string[];
+    created_at: string;
+  }>;
+  quality_history?: Array<{
+    recorded_at: string;
+    overall_score: number;
   }>;
   recent_activities: Array<{
     id: string;
@@ -239,4 +278,334 @@ export interface BackgroundTaskItem {
   result_json: Record<string, unknown>;
   error_message: string;
   created_at: string;
+}
+
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  access: string;
+  refresh: string;
+}
+
+export interface RegisterRequest {
+  username: string;
+  email: string;
+  password: string;
+  organization_name: string;
+}
+
+export interface RegisterResponse {
+  user: User;
+  access: string;
+  refresh: string;
+}
+
+export interface TokenRefreshResponse {
+  access: string;
+  refresh?: string;
+}
+
+export interface EmployeeListParams {
+  page?: number;
+  search?: string;
+  data_source?: string;
+  employment_status?: string;
+}
+
+export interface CreateDataSourcePayload {
+  name: string;
+  source_type: DataSource["source_type"];
+  base_url: string;
+  auth_type: string;
+  credential_env_prefix: string;
+}
+
+export interface ConnectionTestResponse {
+  success: boolean;
+  connection_status: string;
+  message: string;
+}
+
+export interface AsyncSyncResponse {
+  duplicate_prevented: boolean;
+  task: {
+    status: string;
+    error_message?: string;
+  };
+}
+
+export interface ValidationScanResponse {
+  records_scanned: number;
+  failures_found: number;
+}
+
+export interface UpdateValidationStatusPayload {
+  status: "ACKNOWLEDGED" | "RESOLVED";
+}
+
+export interface RunReconciliationPayload {
+  source_a: string;
+  source_b: string;
+}
+
+export interface RunReconciliationResponse {
+  total_compared: number;
+  mismatch_count: number;
+}
+
+export interface ReconciliationJobItem {
+  id: string;
+  name: string;
+  source_a: string;
+  source_b: string;
+  status: string;
+  total_compared: number;
+  matched_count: number;
+  mismatch_count: number;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface CreateInvestigationPayload {
+  title: string;
+  target_id: string;
+  issue_type: string;
+  prompt_summary: string;
+  target_type: string;
+}
+
+export interface ExecutiveAnalyticsParams {
+  data_source?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
+export interface ExecutiveAnalyticsPayload {
+  kpis: {
+    overall_data_quality_score: number;
+    integration_reliability_score: number;
+    open_critical_issues: number;
+    unresolved_discrepancies: number;
+    sla_compliance_percentage: number;
+  };
+  data_quality: {
+    total_employees: number;
+    valid_employees: number;
+    invalid_employees: number;
+    duplicate_employees: number;
+    missing_employees: number;
+  };
+  integration_analytics: {
+    total_executions: number;
+    successful_executions: number;
+    failed_executions: number;
+    partial_executions: number;
+    avg_duration_ms: number;
+    success_trend: Array<{ date: string; success_rate: number; total: number }>;
+  };
+  sla_monitoring: {
+    total_policies: number;
+    compliant_policies: number;
+    sla_compliance_percentage: number;
+    policies: Array<{
+      policy_id: string;
+      data_source: string;
+      configured_thresholds: {
+        max_duration_ms: number;
+        max_sync_interval_hours: number;
+        max_failure_rate_pct: number;
+      };
+      observed_performance: {
+        avg_duration_ms: number;
+        failure_rate_pct: number;
+      };
+      is_compliant: boolean;
+      violations: string[];
+    }>;
+  };
+  root_cause_analytics: {
+    by_category: Array<{ category: string; count: number }>;
+  };
+  highest_risk_discrepancies: Array<{
+    id: string;
+    employee_identifier: string;
+    affected_field: string;
+    mismatch_type: string;
+    sources: string;
+    status: string;
+    severity: string;
+    occurrence_count: number;
+    risk_score: number;
+    score_explanation: string;
+  }>;
+  historical_quality_trend: Array<{
+    date: string;
+    overall_score: number;
+  }>;
+}
+
+export type CsvReportType =
+  | "employees"
+  | "validations"
+  | "reconciliations"
+  | "executions";
+
+export type PdfReportType =
+  | "executive-quality"
+  | "validation"
+  | "reconciliation"
+  | "integration-health"
+  | "ai-investigation";
+
+export type DemoStageStatus =
+  | "NOT_STARTED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "NEEDS_ATTENTION";
+
+export interface DemoStageState {
+  status: DemoStageStatus;
+  last_executed_at: string | null;
+  count?: number;
+  active_task_count?: number;
+  open_failures?: number;
+  mismatch_count?: number;
+  total_count?: number;
+  last_report_type?: string | null;
+}
+
+export interface DemoSourceExecution {
+  id: string;
+  status: string;
+  records_processed: number;
+  records_created: number;
+  records_updated: number;
+  records_unchanged: number;
+  duration_ms: number;
+  error_message: string;
+  completed_at: string | null;
+}
+
+export interface DemoSourceItem {
+  id: string;
+  name: string;
+  source_type: string;
+  connection_status: string;
+  is_active: boolean;
+  employee_count: number;
+  last_synced_at: string | null;
+  is_synthetic: boolean;
+  latest_execution: DemoSourceExecution | null;
+}
+
+export interface DemoSampleTarget {
+  label: string;
+  target_type: string;
+  target_id: string;
+  issue_type: string;
+  title: string;
+}
+
+export interface DemoWorkflowPayload {
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+    industry: string;
+    plan: string;
+    is_synthetic_demo: boolean;
+  };
+  safety: {
+    ai_enabled: boolean;
+    live_oracle_allowed: boolean;
+  };
+  summary: {
+    total_employees: number;
+    connected_sources: number;
+    overall_quality_score: number;
+    four_dimensions: {
+      completeness: number;
+      validity: number;
+      uniqueness: number;
+      consistency: number;
+    };
+    open_failures: number;
+    open_mismatches: number;
+    total_investigations: number;
+    pending_investigations: number;
+  };
+  stages: {
+    data_sources: DemoStageState;
+    synchronization: DemoStageState;
+    validation: DemoStageState;
+    reconciliation: DemoStageState;
+    investigation: DemoStageState;
+    reporting: DemoStageState;
+  };
+  sources: DemoSourceItem[];
+  sync_tasks: Array<{
+    id: string;
+    task_name: string;
+    status: string;
+    retries: number;
+    error_message: string;
+    created_at: string;
+    completed_at: string | null;
+  }>;
+  validation_breakdown: {
+    total_evaluated: number;
+    open_failures: number;
+    by_severity: Array<{ severity: string; count: number }>;
+    top_rules: Array<{
+      rule_code: string;
+      name: string;
+      severity: string;
+      open_count: number;
+    }>;
+  };
+  latest_reconciliation: {
+    id: string;
+    name: string;
+    status: string;
+    source_a_id: string;
+    source_a_name: string;
+    source_b_id: string;
+    source_b_name: string;
+    total_employees_compared: number;
+    matched_count: number;
+    mismatch_count: number;
+    missing_in_source_b: number;
+    missing_in_source_a: number;
+    duplicate_count: number;
+    completed_at: string | null;
+  } | null;
+  recent_investigations: Array<{
+    id: string;
+    title: string;
+    target_type: string;
+    target_id: string;
+    issue_type: string;
+    severity: string;
+    status: string;
+    model_used: string;
+    used_fallback: boolean;
+    investigation_summary: string;
+    evidence_references: string[];
+    recommended_actions: string[];
+    created_at: string;
+  }>;
+  sample_targets: DemoSampleTarget[];
+}
+
+export interface ReconciliationResultsParams {
+  job?: string;
+  mismatch_type?: string;
+  severity?: string;
+  resolution_status?: string;
+  search?: string;
+  page?: number;
 }

@@ -5,7 +5,6 @@ All metrics are computed strictly from actual database records within the
 authenticated organization's scope. Supports date-range and data-source filtering.
 """
 
-from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -238,9 +237,7 @@ def compute_data_quality_analytics(
         ],
     )
     if data_source:
-        missing_qs = missing_qs.filter(
-            Q(source_a=data_source) | Q(source_b=data_source)
-        )
+        missing_qs = missing_qs.filter(Q(source_a=data_source) | Q(source_b=data_source))
     missing_employees = missing_qs.count()
 
     total_validation_failures = open_vals.count()
@@ -343,9 +340,7 @@ def compute_integration_analytics(
     }
 
 
-def compute_sla_monitoring(
-    organization, data_source: DataSource | None = None
-) -> dict[str, Any]:
+def compute_sla_monitoring(organization, data_source: DataSource | None = None) -> dict[str, Any]:
     """Module 4: Evaluate configured IntegrationSLAPolicy vs observed performance."""
     policies = IntegrationSLAPolicy.objects.filter(
         organization=organization, is_active=True
@@ -375,9 +370,7 @@ def compute_sla_monitoring(
         )
         last_ok_at = last_ok.completed_at if last_ok else None
         hours_since_ok = (
-            round((now - last_ok_at).total_seconds() / 3600.0, 2)
-            if last_ok_at
-            else None
+            round((now - last_ok_at).total_seconds() / 3600.0, 2) if last_ok_at else None
         )
 
         violations = []
@@ -386,9 +379,7 @@ def compute_sla_monitoring(
                 f"Max duration {observed_max_dur}ms exceeds threshold {pol.max_duration_ms}ms"
             )
         if hours_since_ok is None or hours_since_ok > pol.max_sync_interval_hours:
-            violations.append(
-                f"Sync interval exceeded (max {pol.max_sync_interval_hours}h)"
-            )
+            violations.append(f"Sync interval exceeded (max {pol.max_sync_interval_hours}h)")
         if observed_fail_rate > float(pol.max_failure_rate_pct):
             violations.append(
                 f"Failure rate {observed_fail_rate}% exceeds {pol.max_failure_rate_pct}%"
@@ -421,9 +412,7 @@ def compute_sla_monitoring(
 
     total_policies = len(items)
     compliance_pct = (
-        round((compliant_count / total_policies) * 100.0, 1)
-        if total_policies > 0
-        else 100.0
+        round((compliant_count / total_policies) * 100.0, 1) if total_policies > 0 else 100.0
     )
 
     return {
@@ -452,9 +441,7 @@ def compute_root_cause_analytics(
         val_qs = val_qs.filter(detected_at__lt=end_dt)
 
     by_category = list(
-        val_qs.values("rule__category")
-        .annotate(count=Count("id"))
-        .order_by("-count")
+        val_qs.values("rule__category").annotate(count=Count("id")).order_by("-count")
     )
     by_rule = list(
         val_qs.values("rule__rule_code", "rule__name", "severity")
@@ -462,15 +449,9 @@ def compute_root_cause_analytics(
         .order_by("-count")[:10]
     )
     by_source = list(
-        val_qs.values("data_source__name")
-        .annotate(count=Count("id"))
-        .order_by("-count")
+        val_qs.values("data_source__name").annotate(count=Count("id")).order_by("-count")
     )
-    by_field = list(
-        val_qs.values("field_name")
-        .annotate(count=Count("id"))
-        .order_by("-count")[:10]
-    )
+    by_field = list(val_qs.values("field_name").annotate(count=Count("id")).order_by("-count")[:10])
 
     return {
         "by_category": [
@@ -486,12 +467,10 @@ def compute_root_cause_analytics(
             for r in by_rule
         ],
         "by_source": [
-            {"data_source": r["data_source__name"], "count": r["count"]}
-            for r in by_source
+            {"data_source": r["data_source__name"], "count": r["count"]} for r in by_source
         ],
         "by_field": [
-            {"field_name": r["field_name"] or "unknown", "count": r["count"]}
-            for r in by_field
+            {"field_name": r["field_name"] or "unknown", "count": r["count"]} for r in by_field
         ],
     }
 
@@ -554,9 +533,7 @@ def get_executive_analytics(
     """Aggregate all Day 5 analytics modules for the Executive Analytics dashboard."""
     ds = None
     if data_source_id:
-        ds = DataSource.objects.filter(
-            id=data_source_id, organization=organization
-        ).first()
+        ds = DataSource.objects.filter(id=data_source_id, organization=organization).first()
 
     start_dt, end_dt = _parse_date_range(start_date, end_date)
     dq = compute_data_quality_analytics(organization, ds, start_dt, end_dt)

@@ -15,9 +15,7 @@ class Organization(TimeStampedUUIDModel):
     name = models.CharField(max_length=150)
     slug = models.SlugField(max_length=150, unique=True)
     industry = models.CharField(max_length=100, blank=True, default="HR Technology")
-    plan_tier = models.CharField(
-        max_length=20, choices=PlanTier.choices, default=PlanTier.STARTER
-    )
+    plan_tier = models.CharField(max_length=20, choices=PlanTier.choices, default=PlanTier.STARTER)
     is_active = models.BooleanField(default=True)
 
     class Meta:

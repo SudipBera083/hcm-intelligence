@@ -338,7 +338,9 @@ class AdvancedValidationEngineTests(TestCase):
         summary = run_validation_scan(self.org, data_source=self.ds_a, as_of_date=self.as_of)
         self.assertEqual(summary["failures_found"], 3)
         flagged_emp_ids = set(
-            ValidationResult.objects.filter(organization=self.org).values_list("employee_id", flat=True)
+            ValidationResult.objects.filter(organization=self.org).values_list(
+                "employee_id", flat=True
+            )
         )
         self.assertNotIn(emp_ok.id, flagged_emp_ids)
         self.assertEqual(flagged_emp_ids, {emp_self.id, emp_cross_org.id, emp_term_mgr.id})
@@ -416,14 +418,18 @@ class AdvancedValidationEngineTests(TestCase):
         val_017.save(update_fields=["rule_config_json"])
         summary = run_validation_scan(self.org, as_of_date=self.as_of)
         self.assertEqual(summary["failures_found"], 3)
-        eur_res = ValidationResult.objects.get(organization=self.org, employee=emp_eur, rule=val_017)
+        eur_res = ValidationResult.objects.get(
+            organization=self.org, employee=emp_eur, rule=val_017
+        )
         self.assertIn("non-authoritative", eur_res.error_description.lower())
 
         # Explicit expected_currency="USD": authoritative mismatch
         val_017.rule_config_json = {"expected_currency": "USD"}
         val_017.save(update_fields=["rule_config_json"])
         run_validation_scan(self.org, as_of_date=self.as_of)
-        eur_res = ValidationResult.objects.get(organization=self.org, employee=emp_eur, rule=val_017)
+        eur_res = ValidationResult.objects.get(
+            organization=self.org, employee=emp_eur, rule=val_017
+        )
         self.assertIn("expected_currency", eur_res.error_description)
 
         # 50/50 tie with allow_dominant_fallback=True must NOT flag either currency
@@ -431,24 +437,45 @@ class AdvancedValidationEngineTests(TestCase):
         val_017.rule_config_json = {"allow_dominant_fallback": True}
         val_017.save(update_fields=["rule_config_json"])
         Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="T1",
-            employee_number="T1", full_name="US", employment_status="ACTIVE",
-            department="Product", salary_amount=Decimal("100000"), salary_currency="USD",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="T1",
+            employee_number="T1",
+            full_name="US",
+            employment_status="ACTIVE",
+            department="Product",
+            salary_amount=Decimal("100000"),
+            salary_currency="USD",
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="T2",
-            employee_number="T2", full_name="EU", employment_status="ACTIVE",
-            department="Product", salary_amount=Decimal("90000"), salary_currency="EUR",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="T2",
+            employee_number="T2",
+            full_name="EU",
+            employment_status="ACTIVE",
+            department="Product",
+            salary_amount=Decimal("90000"),
+            salary_currency="EUR",
         )
         self.assertEqual(run_validation_scan(self.org)["failures_found"], 0)
 
     def test_val_018_currency_safe_median_mad_and_skewed_distributions(self):
-        rule = self._rule("VAL-018", "salary_amount", severity="LOW", cfg={"min_sample_size": 5, "z_threshold": 3.5})
+        rule = self._rule(
+            "VAL-018",
+            "salary_amount",
+            severity="LOW",
+            cfg={"min_sample_size": 5, "z_threshold": 3.5},
+        )
         # Small sample (<5): 0 outliers
         for i in range(4):
             Employee.objects.create(
-                organization=self.org, data_source=self.ds_a, external_record_id=f"S-{i}",
-                employee_number=f"S-{i}", full_name=f"Sample {i}", department="Sales",
+                organization=self.org,
+                data_source=self.ds_a,
+                external_record_id=f"S-{i}",
+                employee_number=f"S-{i}",
+                full_name=f"Sample {i}",
+                department="Sales",
                 salary_amount=Decimal("100000.00") if i < 3 else Decimal("900000.00"),
                 salary_currency="USD",
             )
@@ -458,9 +485,14 @@ class AdvancedValidationEngineTests(TestCase):
         Employee.objects.filter(organization=self.org).delete()
         for i in range(5):
             Employee.objects.create(
-                organization=self.org, data_source=self.ds_a, external_record_id=f"ZV-{i}",
-                employee_number=f"ZV-{i}", full_name=f"Zero Var {i}", department="Sales",
-                salary_amount=Decimal("100000.00"), salary_currency="USD",
+                organization=self.org,
+                data_source=self.ds_a,
+                external_record_id=f"ZV-{i}",
+                employee_number=f"ZV-{i}",
+                full_name=f"Zero Var {i}",
+                department="Sales",
+                salary_amount=Decimal("100000.00"),
+                salary_currency="USD",
             )
         self.assertEqual(run_validation_scan(self.org)["failures_found"], 0)
 
@@ -469,33 +501,55 @@ class AdvancedValidationEngineTests(TestCase):
         usd_peers = [100000, 105000, 110000, 115000, 120000]
         for idx, amt in enumerate(usd_peers):
             Employee.objects.create(
-                organization=self.org, data_source=self.ds_a, external_record_id=f"USD-{idx}",
-                employee_number=f"USD-{idx}", full_name=f"USD {idx}", department="Engineering",
-                salary_amount=Decimal(str(amt)), salary_currency="USD",
+                organization=self.org,
+                data_source=self.ds_a,
+                external_record_id=f"USD-{idx}",
+                employee_number=f"USD-{idx}",
+                full_name=f"USD {idx}",
+                department="Engineering",
+                salary_amount=Decimal(str(amt)),
+                salary_currency="USD",
             )
         usd_outlier = Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="USD-OUT",
-            employee_number="USD-OUT", full_name="USD Outlier", department="Engineering",
-            salary_amount=Decimal("950000.00"), salary_currency="USD",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="USD-OUT",
+            employee_number="USD-OUT",
+            full_name="USD Outlier",
+            department="Engineering",
+            salary_amount=Decimal("950000.00"),
+            salary_currency="USD",
         )
 
         inr_peers = [2400000, 2500000, 2600000, 2700000, 2800000]
         for idx, amt in enumerate(inr_peers):
             Employee.objects.create(
-                organization=self.org, data_source=self.ds_a, external_record_id=f"INR-{idx}",
-                employee_number=f"INR-{idx}", full_name=f"INR {idx}", department="Engineering",
-                salary_amount=Decimal(str(amt)), salary_currency="INR",
+                organization=self.org,
+                data_source=self.ds_a,
+                external_record_id=f"INR-{idx}",
+                employee_number=f"INR-{idx}",
+                full_name=f"INR {idx}",
+                department="Engineering",
+                salary_amount=Decimal(str(amt)),
+                salary_currency="INR",
             )
         inr_outlier = Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="INR-OUT",
-            employee_number="INR-OUT", full_name="INR Outlier", department="Engineering",
-            salary_amount=Decimal("25000000.00"), salary_currency="INR",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="INR-OUT",
+            employee_number="INR-OUT",
+            full_name="INR Outlier",
+            department="Engineering",
+            salary_amount=Decimal("25000000.00"),
+            salary_currency="INR",
         )
 
         summary = run_validation_scan(self.org)
         self.assertEqual(summary["failures_found"], 2)
         flagged_ids = set(
-            ValidationResult.objects.filter(organization=self.org, rule=rule).values_list("employee_id", flat=True)
+            ValidationResult.objects.filter(organization=self.org, rule=rule).values_list(
+                "employee_id", flat=True
+            )
         )
         self.assertEqual(flagged_ids, {usd_outlier.id, inr_outlier.id})
         for res in ValidationResult.objects.filter(organization=self.org, rule=rule):
@@ -504,12 +558,19 @@ class AdvancedValidationEngineTests(TestCase):
     def test_val_014_reports_both_concurrent_date_violations(self):
         self._rule("VAL-014", "effective_end_date")
         emp = Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="BOTH-1",
-            employee_number="BOTH-1", full_name="Both Dates Bad", hire_date=date(2025, 6, 1),
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="BOTH-1",
+            employee_number="BOTH-1",
+            full_name="Both Dates Bad",
+            hire_date=date(2025, 6, 1),
         )
         Assignment.objects.create(
-            organization=self.org, employee=emp, data_source=self.ds_a,
-            external_assignment_id="BOTH-A1", assignment_number="ASG-BOTH",
+            organization=self.org,
+            employee=emp,
+            data_source=self.ds_a,
+            external_assignment_id="BOTH-A1",
+            assignment_number="ASG-BOTH",
             effective_start_date=date(2025, 5, 1),
             effective_end_date=date(2025, 4, 1),
         )
@@ -519,19 +580,32 @@ class AdvancedValidationEngineTests(TestCase):
     def test_val_012_same_day_transition_and_future_dated_assignments(self):
         r12 = self._rule("VAL-012", "is_primary", cfg={"allow_same_day_transition": False})
         emp = Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="SD-1",
-            employee_number="SD-1", full_name="Same Day", employment_status="ACTIVE",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="SD-1",
+            employee_number="SD-1",
+            full_name="Same Day",
+            employment_status="ACTIVE",
         )
         Assignment.objects.create(
-            organization=self.org, employee=emp, data_source=self.ds_a,
-            external_assignment_id="SD-A1", assignment_number="ASG-SD1",
-            assignment_status="ACTIVE", is_primary=True,
-            effective_start_date=date(2025, 1, 1), effective_end_date=date(2025, 12, 31),
+            organization=self.org,
+            employee=emp,
+            data_source=self.ds_a,
+            external_assignment_id="SD-A1",
+            assignment_number="ASG-SD1",
+            assignment_status="ACTIVE",
+            is_primary=True,
+            effective_start_date=date(2025, 1, 1),
+            effective_end_date=date(2025, 12, 31),
         )
         Assignment.objects.create(
-            organization=self.org, employee=emp, data_source=self.ds_a,
-            external_assignment_id="SD-A2", assignment_number="ASG-SD2",
-            assignment_status="ACTIVE", is_primary=True,
+            organization=self.org,
+            employee=emp,
+            data_source=self.ds_a,
+            external_assignment_id="SD-A2",
+            assignment_number="ASG-SD2",
+            assignment_status="ACTIVE",
+            is_primary=True,
             effective_start_date=date(2025, 12, 31),
         )
         # Strict inclusive [start, end] flags same-day transition
@@ -547,18 +621,28 @@ class AdvancedValidationEngineTests(TestCase):
         r12.save(update_fields=["is_active"])
         self._rule("VAL-011", "is_primary")
         emp_future = Employee.objects.create(
-            organization=self.org, data_source=self.ds_a, external_record_id="FUT-1",
-            employee_number="FUT-1", full_name="Future Start", employment_status="ACTIVE",
+            organization=self.org,
+            data_source=self.ds_a,
+            external_record_id="FUT-1",
+            employee_number="FUT-1",
+            full_name="Future Start",
+            employment_status="ACTIVE",
         )
         Assignment.objects.create(
-            organization=self.org, employee=emp_future, data_source=self.ds_a,
-            external_assignment_id="FUT-A1", assignment_number="ASG-FUT",
-            assignment_status="ACTIVE", is_primary=True,
+            organization=self.org,
+            employee=emp_future,
+            data_source=self.ds_a,
+            external_assignment_id="FUT-A1",
+            assignment_number="ASG-FUT",
+            assignment_status="ACTIVE",
+            is_primary=True,
             effective_start_date=date(2026, 8, 1),
         )
         summary = run_validation_scan(self.org, as_of_date=self.as_of)
         self.assertEqual(summary["failures_found"], 1)
-        self.assertEqual(ValidationResult.objects.get(organization=self.org).employee_id, emp_future.id)
+        self.assertEqual(
+            ValidationResult.objects.get(organization=self.org).employee_id, emp_future.id
+        )
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     def test_standalone_mock_assignments_update_and_missing_employee_audit(self):
@@ -583,8 +667,11 @@ class AdvancedValidationEngineTests(TestCase):
             },
         )
         dispatch_background_task(
-            task_sync_data_source, self.org, task_name="sync_data_source",
-            idempotency_key="tp:phase1", data_source_id=str(ds.id),
+            task_sync_data_source,
+            self.org,
+            task_name="sync_data_source",
+            idempotency_key="tp:phase1",
+            data_source_id=str(ds.id),
         )
         self.assertEqual(Employee.objects.filter(organization=self.org, data_source=ds).count(), 1)
 
@@ -612,12 +699,19 @@ class AdvancedValidationEngineTests(TestCase):
         }
         ds.save(update_fields=["config_json"])
         dispatch_background_task(
-            task_sync_data_source, self.org, task_name="sync_data_source",
-            idempotency_key="tp:phase2", data_source_id=str(ds.id),
+            task_sync_data_source,
+            self.org,
+            task_name="sync_data_source",
+            idempotency_key="tp:phase2",
+            data_source_id=str(ds.id),
         )
-        self.assertEqual(Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1)
         self.assertEqual(
-            AuditLog.objects.filter(organization=self.org, action="ASSIGNMENT_INGESTION_SKIPPED").count(),
+            Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                organization=self.org, action="ASSIGNMENT_INGESTION_SKIPPED"
+            ).count(),
             1,
         )
 
@@ -639,10 +733,15 @@ class AdvancedValidationEngineTests(TestCase):
         }
         ds.save(update_fields=["config_json"])
         dispatch_background_task(
-            task_sync_data_source, self.org, task_name="sync_data_source",
-            idempotency_key="tp:phase3", data_source_id=str(ds.id),
+            task_sync_data_source,
+            self.org,
+            task_name="sync_data_source",
+            idempotency_key="tp:phase3",
+            data_source_id=str(ds.id),
         )
-        self.assertEqual(Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1)
+        self.assertEqual(
+            Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1
+        )
         asg = Assignment.objects.get(organization=self.org, data_source=ds)
         self.assertEqual(asg.job_title, "Principal Engineer")
         self.assertEqual(asg.manager_employee_number, "EMP-MGR-9")
@@ -733,7 +832,9 @@ class AdvancedValidationEngineTests(TestCase):
         )
         self.assertTrue(created1)
         self.assertEqual(Employee.objects.filter(organization=self.org, data_source=ds).count(), 1)
-        self.assertEqual(Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1)
+        self.assertEqual(
+            Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1
+        )
         asg = Assignment.objects.get(organization=self.org, data_source=ds)
         self.assertEqual(asg.manager_employee_number, "EMP-M1")
 
@@ -748,4 +849,6 @@ class AdvancedValidationEngineTests(TestCase):
         self.assertTrue(created2)
         self.assertEqual(run2.result_json["records_created"], 0)
         self.assertEqual(run2.result_json["records_unchanged"], 1)
-        self.assertEqual(Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1)
+        self.assertEqual(
+            Assignment.objects.filter(organization=self.org, data_source=ds).count(), 1
+        )

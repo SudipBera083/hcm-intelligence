@@ -1,49 +1,133 @@
-# Architecture Overview
+# HCM Intelligence — System Architecture
 
-HCM Intelligence is an enterprise HR data quality, cross-system reconciliation, and integration intelligence platform built with a decoupled backend and frontend architecture.
+> **Product Positioning:** HCM Intelligence is an AI-powered Enterprise HR Data Quality, Reconciliation & Integration Intelligence Platform. It is **not** an HRMS or payroll replacement; it operates as an intelligence and data-integrity control plane alongside enterprise HR systems.
 
-## System Topology
+---
 
+## 1. High-Level System Architecture
+
+```mermaid
+flowchart TB
+    Browser["Browser (React 19 + TypeScript + Vite + Tailwind)"] -->|HTTPS / JWT Bearer| API["Django REST Framework API"]
+    API --> Auth["SimpleJWT + OrganizationScopedMixin + RBAC"]
+    Auth --> Quality["apps.quality<br/>(Validation, Reconciliation, AI, Analytics, Demo, Reports)"]
+    Auth --> Integrations["apps.integrations<br/>(DataSources, Connectors, Tasks, Webhooks, Monitoring)"]
+    Auth --> Employees["apps.employees<br/>(Employee, Assignment, Enterprise Demo Engine)"]
+    Quality --> DB[("PostgreSQL 16 / SQLite Dev")]
+    Integrations --> DB
+    Employees --> DB
+    Integrations --> Redis[("Redis 7<br/>(Broker, Result Backend, Cache)")]
+    Redis --> Workers["Celery Workers"]
+    Beat["Celery Beat"] --> Redis
+    Workers --> Connectors["Connector Layer<br/>(MockHRIS, GenericREST, OracleMock)"]
+    Connectors -. "Gated: ORACLE_HCM_ALLOW_LIVE=false" .-> Oracle[("Oracle Fusion HCM")]
+    Quality -. "Gated: GEMINI_API_KEY=''" .-> Gemini[("Google Gemini API")]
 ```
-+-----------------------+         REST / JWT (HTTPS)        +-------------------------------+
-|   React + TypeScript  | <-------------------------------> |   Django REST Framework API   |
-|   Vite + Tailwind     |                                   |   (config/ + 4 modular apps)  |
-+-----------------------+                                   +---------------+---------------+
-                                                                            |
-          +-----------------------------------------------------------------+
-          |                               |                                 |
-          v                               v                                 v
-+-------------------+         +-----------------------+         +-----------------------+
-|  PostgreSQL /     |         |  Connector Layer      |         |  Gemini AI Service    |
-|  SQLite (Dev)     |         |  - Mock HRIS          |         |  (Optional, Env Key)  |
-+-------------------+         |  - Generic REST       |         |  + Deterministic      |
-                              |  - Oracle HCM (RO)    |         |    Evidence Fallback  |
-                              +-----------------------+         +-----------------------+
+
+---
+
+## 2. Frontend Architecture (`frontend/src/`)
+
+- **Routing (`App.tsx`):** `BrowserRouter` with `ProtectedLayout` (JWT session check via `AuthContext`) and lazy-loaded route chunks: `/dashboard`, `/demo`, `/data-sources`, `/employees`, `/analytics`, `/validation`, `/reconciliation`, `/investigations`, `/monitoring`, `/reports`, plus `/login` and `*` (`NotFoundPage`).
+- **API Client (`src/api/client.ts`):** Axios instance with `Authorization: Bearer <token>` injection, automatic single-flight refresh on `401` via `/api/v1/auth/refresh/`, and `auth-expired` event broadcast on refresh failure.
+- **Health & Readiness Probes (`config/health.py`):** Anonymous `/api/health/` & `/api/health/live/` for lightweight process liveness, and `/api/health/ready/` verifying database connectivity and required Redis broker availability (`503` when degraded/unavailable).
+- **Container & Migration Orchestration (`backend/Dockerfile`, `docker-compose.yml`, `.github/workflows/docker-build.yml`):** Multi-stage `python:3.12-slim` Gunicorn image running as non-root `appuser`, paired with a dedicated one-shot `migrate` service in Compose to eliminate multi-replica migration race conditions.
+- **Domain API Modules (`src/api/`):** `auth.ts`, `employees.ts`, `integrations.ts`, `quality.ts`, `reports.ts`.
+- **Hooks (`src/hooks/`):** `useAsyncQuery` (with `AbortController` cleanup and `keepPreviousData`) and `useAsyncMutation`.
+- **Accessibility & UX:** Semantic `<nav aria-label="Main navigation">` with `NavLink` `aria-current="page"`, confirmation dialogs (`role="dialog"`, `aria-modal="true"`) on `/demo` mutating actions, dark/light theme support, and explicit empty/error/retry states.
+
+---
+
+## 3. Backend Application Boundaries (`backend/apps/`)
+
+1. **`apps.accounts`**:
+   - Custom `User` model (`ADMIN`, `ANALYST`, `VIEWER` roles) and `Organization` tenant model (`plan_tier`, `industry`).
+   - `OrganizationScopedMixin` ensures every `ViewSet` filters querysets by `request.user.organization` and rejects unassigned users (`PermissionDenied` / `403`).
+   - Role permissions: `IsAnalystOrAdminOrReadOnly`, `IsOrganizationAdminOrReadOnly`.
+2. **`apps.employees`**:
+   - Normalized `Employee` and effective-dated `Assignment` models (`legal_employer`, `is_primary`, `effective_start_date`, `effective_end_date`).
+   - Management commands: `generate_enterprise_demo`, `generate_synthetic_data`, `seed_demo_data`.
+3. **`apps.integrations`**:
+   - `DataSource`, `IntegrationExecution`, `BackgroundTaskRun`, `SyncSchedule`, `WebhookEndpoint`, `WebhookDelivery`, `AuditLog`.
+   - Modular task services (`apps/integrations/services/`): `task_dispatch.py`, `task_execution.py`, `task_retry.py`, `task_errors.py`, `task_recovery.py`, `task_monitoring.py`.
+4. **`apps.quality`**:
+   - `ValidationRule`, `ValidationResult`, `EmployeeMatch`, `ReconciliationJob`, `ReconciliationResult`, `AIInvestigation`, `DataQualitySnapshot`, `DataDriftRecord`, `IntegrationSLAPolicy`.
+   - Modular views (`apps/quality/views/`): `dashboard.py`, `demo.py`, `validation.py`, `reconciliation.py`, `investigations.py`, `analytics.py`, `reports.py`.
+   - Modular services (`apps/quality/services/`): `validation_engine.py`, `validation_rules.py`, `validation_context.py`, `validation_registry.py`, `validation_statistics.py`, `identity_resolution.py`, `reconciliation_engine.py`, `scoring_engine.py`, `analytics_engine.py`, `export_service.py`.
+
+---
+
+## 4. Core Data Flows
+
+### 4.1 Employee Data Ingestion & Connector Safety
+
+```mermaid
+sequenceDiagram
+    participant UI as Frontend (/data-sources or /demo)
+    participant API as DataSourceViewSet.sync_async
+    participant DB as BackgroundTaskRun (DB Lock)
+    participant Worker as Celery Worker
+    participant Conn as Connector Layer
+
+    UI->>API: POST /api/v1/data-sources/{id}/sync-async/
+    API->>DB: select_for_update() check idempotency_key="sync:{id}"
+    alt Active task exists
+        DB-->>API: Existing active task
+        API-->>UI: 409 Conflict (duplicate_prevented=true)
+    else No active task
+        DB-->>API: Created PENDING BackgroundTaskRun
+        API-->>UI: 202 Accepted
+        Worker->>Conn: test_connection() + extract_records()
+        Note over Conn: synthetic_demo=True preserves existing records<br/>ORACLE_HCM_ALLOW_LIVE=false blocks live Oracle auth
+        Conn->>DB: Ingest normalized Employee & Assignment rows + IntegrationExecution
+    end
 ```
 
-## Backend Structure (`backend/`)
+### 4.2 Validation & Cross-System Reconciliation
 
-- `config/`: Core Django settings, Celery app (`celery.py`), JWT configuration, CORS, `drf-spectacular` OpenAPI schema, and root URL routing.
-- `apps/accounts/`: Multi-tenant `Organization` and custom `User` model, JWT authentication endpoints, and `OrganizationScopedMixin` enforcing strict tenant isolation.
-- `apps/integrations/`: `DataSource`, `IntegrationExecution`, `BackgroundTaskRun`, `SyncSchedule`, `WebhookEndpoint`, `WebhookDelivery`, `AuditLog`, Celery tasks (`tasks.py`), HMAC webhook engine (`webhooks.py`), and connector abstraction.
-- `apps/employees/`: Normalized `Employee` and `Assignment` models, search/filter/pagination API, and the `seed_demo_data` synthetic dataset command.
-- `apps/quality/`: Core intelligence engines in `services/`:
-  - `identity_resolution.py` — Exact ID & configurable field matching, intra-source duplicate detection, missing record detection.
-  - `validation_engine.py` — Configurable rule evaluation across employee and assignment records.
-  - `reconciliation_engine.py` — Cross-system comparison across salary, department, status, effective date, email, and name.
-  - `scoring_engine.py` — Transparent 4-pillar quality scoring (Completeness 25%, Validity 30%, Uniqueness 20%, Consistency 25%).
-  - `analytics_engine.py` — Enterprise quality analytics, historical drift tracking (`DataDriftRecord`), integration analytics, SLA compliance (`IntegrationSLAPolicy`), deterministic root-cause grouping, and transparent 0–100 risk scoring.
-  - `ai_service.py` — Evidence-gathering Gemini integration with deterministic fallback.
+```mermaid
+flowchart LR
+    Emp["Persisted Employees & Assignments"] --> Val["Validation Engine<br/>(VAL-001..VAL-018)"]
+    Val --> VR["ValidationResult<br/>(OPEN / ACKNOWLEDGED / RESOLVED)"]
+    Emp --> ID["Identity Resolution"]
+    ID --> EM["EmployeeMatch<br/>(MATCHED, MISMATCHED, MISSING_A/B, DUPLICATE)"]
+    EM --> Rec["Reconciliation Engine"]
+    Rec --> RR["ReconciliationResult<br/>(Field-level findings)"]
+    VR --> Score["4-Pillar Scoring Engine<br/>(Completeness 25%, Validity 30%, Uniqueness 20%, Consistency 25%)"]
+    RR --> Score
+```
 
-## Frontend Structure (`frontend/src/`)
+### 4.3 Background Task Execution Lifecycle
 
-- `api/client.ts`: Axios instance with automatic JWT `Authorization` header injection and refresh token handling.
-- `context/`: `AuthContext`, `ThemeContext` (dark/light persistence), and `ToastContext`.
-- `components/`: Reusable UI primitives (`SidebarLayout`, `StatusBadge`, `EmptyState`, `LoadingState`).
-- `pages/`: `DashboardPage`, `DataSourcesPage`, `EmployeesPage`, `LoginPage`, and `ModulePages` (`ValidationPage`, `ReconciliationPage`, `AIInvestigationPage`, `MonitoringPage`, `ReportsPage`).
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: dispatch_background_task()
+    PENDING --> RUNNING: Worker acquires task
+    RUNNING --> COMPLETED: Sync succeeds
+    RUNNING --> RETRYING: Transient error (retries < max_retries)
+    RETRYING --> RUNNING: Exponential backoff retry
+    RUNNING --> FAILED: Permanent error or max retries exceeded
+    RUNNING --> FAILED: recover_stale_running_tasks()
+```
 
-## Day 10 Distributed Task Reliability Architecture
-- **Transaction-Safe Idempotency**: `dispatch_background_task()` reserves `BackgroundTaskRun` inside `transaction.atomic()` with `select_for_update()` and a DB-enforced partial `UniqueConstraint` (`uniq_active_task_idempotency_per_org`) on `(organization, idempotency_key)` for `PENDING`/`RUNNING`/`RETRYING` states, dispatching to Celery only after commit.
-- **Periodic Beat Dispatcher**: `CELERY_BEAT_SCHEDULE` invokes `task_dispatch_due_schedules` to claim due `SyncSchedule` records via `select_for_update(skip_locked=...)` and enqueue `task_run_scheduled_sync` asynchronously.
-- **Worker Health & Stale Recovery**: `MonitoringSummaryView` exposes separate `pending_tasks`, `running_tasks`, `retrying_tasks`, `redis_available`, and cached `active_workers` (`check_celery_workers_health()`). `recover_stale_running_tasks()` safely transitions stale `RUNNING` tasks to `FAILED` with `AuditLog` tracking.
-- **Intelligent Exception Classification & Hardened Lifecycle (Day 13.2.5–13.2.8)**: `classify_task_exception()` in `apps/integrations/tasks.py` separates permanent failures (`ObjectDoesNotExist`, `InvalidTaskConfigurationError`, invalid identifiers, permanent filesystem/Redis auth errors, HTTP 400/401/403/404/405/410/413/414/415/422) — failing fast with `retry_count=0` and `AuditLog(action="BACKGROUND_TASK_PERMANENT_FAILURE")` — from transient failures (`ConnectionError`, `TimeoutError`, `RedisError`, HTTP 408/409/429/5xx) which retain bounded retries (`max_retries=task_run.max_retries` with `MaxRetriesExceededError` safety). `_execute_tracked_task()` protects terminal `COMPLETED`/`FAILED` states via transactional locking and wraps propagated exceptions in `SanitizedTaskError`. `get_connector()` enforces explicit `DataSource.SourceType` validation across both API views and Celery tasks.
+### 4.4 Evidence-Backed AI Investigation
+
+```mermaid
+flowchart TD
+    Req["POST /api/v1/investigations/"] --> Gather["gather_investigation_evidence()<br/>(Employee, Assignment, ValidationResult, ReconciliationResult)"]
+    Gather --> Check{"GEMINI_API_KEY configured?"}
+    Check -- "No (Default)" --> Fallback["Deterministic Evidence Analyzer<br/>model_used='deterministic-evidence-analyzer'"]
+    Check -- "Yes" --> Gemini["Gemini API Call"]
+    Gemini -- "Success & Valid JSON" --> SaveLLM["Save AIInvestigation<br/>(COMPLETED)"]
+    Gemini -- "Network Error / Malformed JSON" --> Fallback
+    Fallback --> SaveFB["Save AIInvestigation<br/>(FALLBACK_COMPLETED / AI_DISABLED)"]
+```
+
+---
+
+## 5. Key Design Decisions & Tradeoffs
+
+- **Two-Tier Reconciliation Counting:** `EmployeeMatch` tracks mutually exclusive employee-level outcomes (so `matched + mismatched + missing_a + missing_b + duplicate == total_compared`), while `ReconciliationResult` tracks granular field-level discrepancies (an employee can have multiple field mismatches).
+- **Single-Tenant User Scoping (`OrganizationScopedMixin`):** Each user belongs to one `Organization`. This eliminates cross-tenant session switching bugs at the cost of requiring separate accounts per tenant.
+- **Synchronous Validation/Reconciliation vs. Async Sync:** Connector ingestion uses Celery (`sync-async`), while validation scans (`run-scan`) and reconciliation jobs (`reconciliation-jobs/run`) currently run synchronously inside atomic DB transactions for immediate UI feedback; large-scale (>100k) deployments would benefit from moving them to Celery tasks.
+- **Deterministic AI Fallback:** Ensures investigations always produce structured, evidence-referenced output without requiring external LLM availability or exposing credentials.

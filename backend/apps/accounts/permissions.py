@@ -1,4 +1,4 @@
-from rest_framework.permissions import BasePermission, SAFE_METHODS
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from .models import User
 
@@ -23,6 +23,5 @@ class IsAnalystOrAdminOrReadOnly(BasePermission):
         if request.method in SAFE_METHODS:
             return True
         return (
-            request.user.role in (User.Role.ADMIN, User.Role.ANALYST)
-            or request.user.is_superuser
+            request.user.role in (User.Role.ADMIN, User.Role.ANALYST) or request.user.is_superuser
         )

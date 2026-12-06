@@ -1,239 +1,203 @@
 # HCM Intelligence
 
-**AI-Powered Enterprise HR Data Quality, Reconciliation & Integration Intelligence.**
+**AI-powered Enterprise HR Data Quality, Reconciliation & Integration Intelligence Platform.**
 
-[![CI](https://github.com/sudipbera083/hcm-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/sudipbera083/hcm-intelligence/actions/workflows/ci.yml)
+[![CI](https://github.com/SudipBera083/hcm-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/SudipBera083/hcm-intelligence/actions/workflows/ci.yml)
+[![Infrastructure Integration](https://github.com/SudipBera083/hcm-intelligence/actions/workflows/infrastructure-integration.yml/badge.svg)](https://github.com/SudipBera083/hcm-intelligence/actions/workflows/infrastructure-integration.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Version-v0.5.0-emerald.svg)](#)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-blue.svg)](backend/pyproject.toml)
+[![Django + DRF](https://img.shields.io/badge/Django-5.1--6.0%20%2B%20DRF-092E20.svg)](backend/requirements.txt)
+[![React + TypeScript](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-61DAFB.svg)](frontend/package.json)
 
-> **Important:** HCM Intelligence is **not** an HRMS or employee management application. It is an enterprise data quality, cross-system reconciliation, and integration intelligence platform built for HR technology startups and HR data engineering teams.
-
----
-
-## 1. Project Overview
-
-Modern organizations run employee data across multiple disconnected systems—core HRIS, payroll, benefits, identity providers, and analytics warehouses. **HCM Intelligence** connects these systems, validates employee and assignment records against configurable rules, resolves cross-system identities, detects field-level drift, scores data quality across four transparent dimensions, and provides AI-assisted root-cause investigations.
+> **Not an HRMS or Payroll Replacement:** HCM Intelligence is an intelligence, validation, and reconciliation control plane that sits alongside enterprise HR systems of record (such as Oracle Fusion HCM and HRIS/payroll platforms) to detect discrepancies, isolate root causes, and produce audit-ready evidence.
 
 ---
 
-## 2. Problem Statement
+## A. Product Introduction
 
-HR data integrations silently fail or drift:
-- Terminated employees remain `ACTIVE` in downstream systems.
-- Compensation or department changes fail to sync, causing payroll and reporting errors.
-- Missing required identifiers, negative salaries, or malformed emails break downstream pipelines.
-- Engineering teams spend hours manually correlating logs across systems without a unified data quality score or audit trail.
+### The Problem
+Large enterprises maintain employee and assignment records across multiple disconnected HR systems—core HCM, local HRIS, payroll, benefits, and identity directories. Silent connector failures, schema drift, and unpropagated updates leave terminated employees marked `ACTIVE`, create compensation mismatches, and break downstream reporting.
 
----
+### The Solution
+**HCM Intelligence** provides a multi-tenant control plane that ingests normalized employee and assignment records, runs configurable data quality rules (`VAL-001` through `VAL-018`), resolves cross-system employee identities, reconciles field-level discrepancies, synthesizes evidence-backed root-cause investigations, and exports executive reports.
 
-## 3. Product Vision
+### Intended Users
+- **HR Technology & HRIS Engineering Leaders:** Monitor cross-system pipeline reliability and synchronization health.
+- **Enterprise Data Quality & Compliance Teams:** Audit employee data completeness, validity, uniqueness, and consistency.
+- **Startup Founders & Technical Evaluators:** Inspect architecture, multi-tenancy, background task safety, and end-to-end demo workflows.
 
-Provide HR technology startups and enterprise integration teams with a single, multi-tenant control plane to **measure**, **validate**, **reconcile**, and **investigate** HR data pipelines—with strict organization-level isolation and read-only safety guarantees.
-
----
-
-## 4. Key Features & Implementation Status
-
-### Implemented Features
-- **Multi-Tenant JWT Authentication & Isolation**: Organization registration, JWT login/refresh (`/api/v1/auth/`), and strict `OrganizationScopedMixin` queryset isolation.
-- **Employee Identity Resolution**: Exact `employee_number` matching (`100%` confidence), configurable field matching (`email`, `full_name`, `department`, `hire_date`), intra-source duplicate detection, missing employee detection, and manual review status (`AUTO_MATCHED`, `PENDING_REVIEW`, `CONFIRMED`, `REJECTED`).
-- **Configurable Validation Engine**: Evaluates active `ValidationRule` definitions across required fields, email format, non-negative/missing salary, employment status enums, effective dates vs. hire dates, intra-source duplicates, and `Assignment` status, with on-demand scans and `OPEN` / `ACKNOWLEDGED` / `RESOLVED` triage.
-- **Cross-System Reconciliation Engine**: Compares two `DataSource` instances across salary, department, employment status, effective date, email, and name; detects missing and duplicate records; runnable directly from the UI.
-- **Transparent 4-Pillar Data Quality Scoring**: Computes **Completeness (25%)**, **Validity (30%)**, **Uniqueness (20%)**, and **Consistency (25%)** plus an overall weighted score.
-- **AI Investigation & Deterministic Fallback**: Gathers real `ValidationResult`, `ReconciliationResult`, `IntegrationExecution`, and `Employee` evidence; integrates with Gemini API when `GEMINI_API_KEY` is set, and provides a deterministic evidence-based fallback when disabled.
-- **Execution Monitoring & Retries**: Tracks `IntegrationExecution` and Celery `BackgroundTaskRun` runs (`sync-async` and `retry`) with duration, processed/failed counts, retry count, and error messages.
-- **Scheduled Synchronization**: Configurable `SyncSchedule` (`MANUAL`, `HOURLY`, `DAILY`, `WEEKLY`) per data source with overlapping-job prevention.
-- **Outbound Webhook Engine**: HMAC-SHA256 signed webhook deliveries (`SYNC_COMPLETED`, `SYNC_FAILED`, `CRITICAL_VALIDATION_FAILURE`, `CRITICAL_RECONCILIATION_MISMATCH`, `AI_INVESTIGATION_COMPLETED`) with bounded retries and delivery history.
-- **Oracle Fusion HCM Connector & Extraction**: Credential-independent, read-only Oracle REST connector supporting paginated **Employee** and **Assignment** extraction (multiple assignments, `legal_employer`, effective dates) with `ORACLE_HCM_ALLOW_LIVE=false` safety gate and deterministic mocked REST pages (`mock_mode: true`).
-- **Idempotent Synchronization**: Tracks `records_extracted`, `records_created`, `records_updated`, `records_unchanged`, `records_failed`, and `duration_ms` without duplicating or auto-deleting missing records.
-- **Celery Background Processing & Optional Redis**: 7 tracked Celery tasks (`BackgroundTaskRun`) with retry policies, idempotency keys, and graceful `CELERY_TASK_ALWAYS_EAGER=True` fallback when Redis is unavailable locally.
-- **Real CSV & PDF Reporting**: Live CSV exports and ReportLab PDF reports (`executive-quality`, `reconciliation`, `validation`, `integration-health`, `ai-investigation`).
-- **Executive Analytics, Drift Detection, SLA & Risk Scoring**: Computes organization-scoped data quality analytics, integration reliability metrics, deterministic root-cause grouping, historical HR data drift (`OPEN`, `RECURRING`, `RESOLVED`), configurable `IntegrationSLAPolicy` compliance, and transparent 0–100 risk prioritization scores.
-
-### Simulated Features
-- **Mock HRIS Connectors & Synthetic Dataset**: `MockHRISConnector` and `python manage.py seed_demo_data` provide realistic synthetic `@example.test` employee records, assignments, and intentional data anomalies for local development and testing.
-
-### Features Requiring External Credentials
-- **Oracle Fusion HCM Connector**: Read-only connector (`OracleFusionHCMConnector`) reading `ORACLE_HCM_BASE_URL`, `ORACLE_HCM_USERNAME`, and `ORACLE_HCM_PASSWORD` from environment variables with an explicit `ORACLE_HCM_ALLOW_LIVE=false` safety gate. Supports mocked paginated REST responses (`config_json={"mock_mode": true}`) for development and testing.
-- **Gemini AI Synthesis**: Requires `GEMINI_API_KEY` in the environment; otherwise uses the built-in deterministic evidence analyzer.
-- **PostgreSQL Database**: Supported via `DB_ENGINE=postgresql`; defaults to SQLite for zero-config local development and CI.
-
-### Incomplete / Roadmap Features (Phase 6)
-- **Live Oracle Fusion HCM Verification**: Connector is implemented and tested against mocked Oracle REST pages; live authentication remains gated (`ORACLE_HCM_ALLOW_LIVE=false`) until authorized sandbox credentials are confirmed safe to use.
-- **Live Gemini & Distributed Redis/Celery Worker Verification**: Verified via mocked HTTP and Celery eager mode; live Gemini API calls and a distributed Redis + Celery Beat worker process remain to be verified in staging/production.
-- **Generic REST Ingestion & Docker Compose**: Full record ingestion mapping for `GenericRESTConnector` and production Docker Compose manifests.
+### Key Differentiators
+- **Two-Tier Reconciliation Counting:** Separates `EmployeeMatch`-level employee outcomes (matched, mismatched, missing in A/B, duplicate) from `ReconciliationResult` field-level findings.
+- **Safe-by-Default Connectors & AI:** Live Oracle Fusion HCM calls are gated behind `ORACLE_HCM_ALLOW_LIVE=false`, and `GeminiInvestigationService` falls back to a deterministic evidence analyzer (`deterministic-evidence-analyzer`) when `GEMINI_API_KEY=""`.
+- **Distributed Task Reliability:** DB-enforced active task idempotency (`409 Conflict` on duplicate active syncs), transient vs. permanent error classification, and secret-redacted exception propagation.
 
 ---
 
-## 5. Architecture Overview
+## B. Product Screenshots
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full system topology and module breakdown.
+Captured directly from the running **Northstar Global Enterprises** demonstration via Playwright (`1440×900` viewport, [`docs/screenshots/`](docs/screenshots/)):
 
-- **Backend (`backend/`)**: Django + Django REST Framework + SimpleJWT + `drf-spectacular` (OpenAPI 3).
-- **Frontend (`frontend/`)**: React + TypeScript + Vite + Tailwind CSS + Recharts + Lucide React + Axios.
-- **Database**: 13 normalized models with UUID primary keys, composite indexes, and organization-level isolation ([docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md)).
+| Executive Dashboard (`/dashboard`) | Guided Demo Center (`/demo`) |
+|---|---|
+| ![Executive Dashboard](docs/screenshots/executive-dashboard.png) | ![Guided Demo Center](docs/screenshots/demo-center.png) |
 
----
+| Data Validation (`/validation`) | Cross-System Reconciliation (`/reconciliation`) |
+|---|---|
+| ![Data Validation](docs/screenshots/validation-results.png) | ![Cross-System Reconciliation](docs/screenshots/reconciliation-results.png) |
 
-## 6. Technology Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Backend** | Python 3.12+, Django, Django REST Framework, SimpleJWT, Celery, Redis, ReportLab, drf-spectacular |
-| **Frontend** | React, TypeScript, Vite, Tailwind CSS, Recharts, Lucide React, Axios |
-| **Database** | PostgreSQL (production), SQLite (local dev & CI) |
-| **AI** | Google Gemini API (optional, via `GEMINI_API_KEY`) + Deterministic Evidence Analyzer |
-| **Testing & CI** | Django `APITestCase`, Vitest, React Testing Library, GitHub Actions |
+| AI Investigation (`/investigations`) | Data Sources & Reports (Legacy Captures) |
+|---|---|
+| ![AI Investigation](docs/screenshots/ai-investigation.png) | ![Reports](screenshots/reports.png) |
 
 ---
 
-## 7. Application Screenshots
+## C. Feature Overview & Verification Status
 
-### Dashboard & 4-Pillar Data Quality Score
-![Dashboard](screenshots/dashboard.png)
-
-### Data Sources & Connector Status
-![Data Sources](screenshots/data-sources.png)
-
-### Employee Records Explorer
-![Employee Records](screenshots/employee-records.png)
-
-### Data Validation Engine & Triage
-![Data Validation](screenshots/data-validation.png)
-
-### Cross-System Reconciliation
-![Reconciliation](screenshots/reconciliation.png)
-
-### AI Investigation (Confirmed Facts vs. Possible Causes)
-![AI Investigation](screenshots/ai-investigation.png)
-
-### Integration Execution Monitoring
-![Monitoring](screenshots/monitoring.png)
-
-### CSV Reporting Exports
-![Reports](screenshots/reports.png)
+| Capability | Status | Notes |
+|---|---|---|
+| Multi-tenant JWT Auth, Refresh Rotation & Blacklist | Implemented & Locally Tested | `/api/v1/auth/` (`SimpleJWT`, `OrganizationScopedMixin`) |
+| Guided End-to-End Demo Center (`/demo`) | Implemented & Locally Tested | `GET /api/v1/demo/workflow/`, 6-stage persisted state |
+| Data Quality Validation (`VAL-001` to `VAL-018`) | Implemented & Locally Tested | `POST /api/v1/validation-rules/run-scan/` |
+| Identity Resolution & Cross-System Reconciliation | Implemented & Locally Tested | `POST /api/v1/reconciliation-jobs/run/` |
+| 4-Pillar Quality Scoring & Executive Analytics | Implemented & Locally Tested | Completeness (25%), Validity (30%), Uniqueness (20%), Consistency (25%) |
+| CSV Exports (Formula-Injection Protected) & PDF Reports | Implemented & Locally Tested | `GET /api/v1/reports/export/<type>/`, `GET /api/v1/reports/pdf/<type>/` |
+| Synthetic HRIS & Mock Oracle Connectors | Mocked / Synthetic Demo | `MockHRISConnector`, `OracleFusionHCMConnector` (`mock_mode=True`) |
+| AI Investigation (`deterministic-evidence-analyzer`) | Deterministic Fallback Tested | Live Gemini synthesis requires `GEMINI_API_KEY` (unverified externally) |
+| PostgreSQL 16 + Redis 7 + Celery Worker/Beat | Verified in GitHub Actions CI | `.github/workflows/infrastructure-integration.yml` |
+| Live Oracle Fusion HCM Sandbox / Production | Disabled (`ORACLE_HCM_ALLOW_LIVE=false`) | Requires authorized enterprise credentials; not externally verified |
 
 ---
 
-## 8. Installation Instructions
+## D. Architecture
 
+```mermaid
+flowchart LR
+    UI["React + TypeScript SPA<br/>(Vite + Tailwind + Recharts)"] -->|JWT Bearer + Axios| API["Django REST API<br/>(DRF + SimpleJWT + drf-spectacular)"]
+    API --> Tenant["Auth & Tenant Isolation<br/>(OrganizationScopedMixin + RBAC)"]
+    Tenant --> Val["Validation Engine<br/>(VAL-001..VAL-018)"]
+    Tenant --> IDRes["Identity Resolution"]
+    Tenant --> Recon["Reconciliation Engine"]
+    Tenant --> AI["Investigation Engine<br/>(Deterministic Fallback / Gemini)"]
+    Tenant --> Rep["Reporting Layer<br/>(CSV + ReportLab PDF)"]
+    Tenant --> Conn["Integration Connectors<br/>(MockHRIS / Oracle Mock)"]
+    Conn -. "Disabled: ORACLE_HCM_ALLOW_LIVE=false" .-> Oracle[("Oracle Fusion HCM")]
+    AI -. "Disabled when GEMINI_API_KEY=''" .-> Gemini[("Google Gemini API")]
+    API --> PG[("PostgreSQL 16 / SQLite Dev")]
+    API --> Redis[("Redis 7 Broker & Cache")]
+    Redis --> Worker["Celery Workers"]
+    Beat["Celery Beat"] --> Redis
+    Worker --> Conn
+    Worker --> PG
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for sequence diagrams, module boundaries, and design tradeoffs.
+
+---
+
+## E. Technology Stack
+
+- **Backend (`backend/requirements.txt`, `backend/pyproject.toml`):** Python `>=3.12`, Django `>=5.1,<6.1`, Django REST Framework `>=3.15,<4.0`, `djangorestframework-simplejwt>=5.3,<6.0`, `django-cors-headers>=4.4,<5.0`, `drf-spectacular>=0.27,<1.0`, `django-filter>=24.3,<26.0`, `celery>=5.4,<6.0`, `redis>=5.0,<8.0`, `reportlab>=4.2,<5.0`, `requests>=2.32,<3.0`, Ruff `0.17.6`, Coverage `7.18.0`.
+- **Frontend (`frontend/package.json`):** React, TypeScript `~6.0.3` (strict mode), Vite `^8.4.0`, Tailwind CSS `^4.3.5`, `react-router-dom ^7.18.7`, `axios ^1.21.1`, `recharts ^3.11.1`, `lucide-react ^1.81.0`, Vitest `^5.1.2`, React Testing Library `^16.3.3`, ESLint `^10.16.0`.
+
+---
+
+## F. Quick Start
+
+### 1. Environment Configuration
 ```powershell
-git clone https://github.com/sudipbera083/hcm-intelligence.git
+git clone https://github.com/SudipBera083/hcm-intelligence.git
 cd hcm-intelligence
 copy .env.example .env
 ```
+Ensure `.env` keeps `ORACLE_HCM_ALLOW_LIVE=false` and `GEMINI_API_KEY=` empty for safe local evaluation.
 
----
-
-## 9. Backend Configuration
-
+### 2. Backend Setup & Enterprise Demo Generation
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe manage.py migrate
-.\.venv\Scripts\python.exe manage.py seed_demo_data
+$env:DEMO_ADMIN_PASSWORD = "<choose-a-strong-local-password>"
+.\.venv\Scripts\python.exe manage.py generate_enterprise_demo --employees 20000 --seed 42
 .\.venv\Scripts\python.exe manage.py runserver 8000
 ```
+> **Note:** Demo accounts are created only when `DJANGO_DEBUG=True` (or `ALLOW_DEMO_ACCOUNT_INIT=true`). Passwords are read from `DEMO_ADMIN_PASSWORD` / `DEMO_USER_PASSWORD` or generated securely—never hardcoded.
 
-Demo credentials created by `seed_demo_data`:
-- **Username:** `demo`
-- **Password:** `DemoPassword123!`
-
----
-
-## 10. Frontend Configuration
-
+### 3. Frontend Setup
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-
-Open `http://localhost:5173`.
-
----
-
-## 11. Environment Variables
-
-See [.env.example](.env.example) for all configuration options:
-- `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`
-- `DB_ENGINE` (`sqlite` or `postgresql`), `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`
-- `CORS_ALLOWED_ORIGINS`, `VITE_API_BASE_URL`
-- `GEMINI_API_KEY`, `GEMINI_MODEL` (optional)
-- `ORACLE_HCM_BASE_URL`, `ORACLE_HCM_USERNAME`, `ORACLE_HCM_PASSWORD` (optional, read-only)
+Open `http://localhost:5173`. API documentation is available at `http://localhost:8000/api/docs/` (Swagger) and `http://localhost:8000/api/redoc/`.
 
 ---
 
-## 12. Database Configuration
+## G. Demo Instructions
 
-- **Local Development / CI**: `DB_ENGINE=sqlite` (default) uses `backend/db.sqlite3`.
-- **PostgreSQL**: Set `DB_ENGINE=postgresql`, uncomment `psycopg[binary]` in `backend/requirements.txt`, and configure `POSTGRES_*` in `.env`.
+1. Open `http://localhost:5173/login` and sign in with `demo_northstar_global_enterpr` and the `DEMO_ADMIN_PASSWORD` you configured (or register a new workspace).
+2. Review **Dashboard** (`/dashboard`) for the **Northstar Global Enterprises** `SYNTHETIC ENTERPRISE DEMO` banner, 4-pillar quality scores, `EmployeeMatch` reconciliation summary, and recent deterministic investigations.
+3. Open **Demo Center** (`/demo`) from the sidebar to follow the 6-stage guided workflow:
+   - Inspect **Northstar Oracle Fusion HCM** and **Northstar Enterprise HRIS** (Stage 1).
+   - Dispatch **Sync Now** (Stage 2) with confirmation dialog and 3s controlled polling.
+   - Run **Validation Scan** (`VAL-001`–`VAL-018`) (Stage 3).
+   - Execute **Reconciliation** and filter field-level findings by category, severity, status, or employee ID (Stage 4).
+   - Launch a 1-click **AI Investigation** on a persisted mismatch and review `"Deterministic Fallback (No Live LLM)"` evidence (Stage 5).
+   - Click **Generate & Download Executive PDF** (Stage 6).
 
----
-
-## 13. API Documentation
-
-Interactive OpenAPI 3 documentation is served automatically when the backend is running:
-- **Swagger UI:** `http://localhost:8000/api/docs/`
-- **ReDoc:** `http://localhost:8000/api/redoc/`
-- **OpenAPI Schema:** `http://localhost:8000/api/schema/`
-
-Full endpoint reference: [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md).
+Full walkthrough: [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md).
 
 ---
 
-## 14. Oracle Fusion HCM Integration
+## H. Testing & CI
 
-`OracleFusionHCMConnector` (`backend/apps/integrations/connectors.py`) is strictly **read-only** and reads credentials exclusively from environment variables (`<PREFIX>_BASE_URL`, `<PREFIX>_USERNAME`, `<PREFIX>_PASSWORD`). It never stores passwords in the database and never performs destructive actions. If environment variables are absent, it reports `UNCONFIGURED`.
-
----
-
-## 15. Gemini AI Configuration
-
-Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, defaulting to `gemini-2.5-flash`) in `.env`. When unset, `GeminiInvestigationService` automatically falls back to a deterministic evidence-based analyzer that separates confirmed database facts from possible causes.
-
----
-
-## 16. Testing Instructions
-
+### Local Verification Commands
 ```powershell
-# Backend (Django system checks, migrations check, and unit/API tests)
-cd backend
+# Backend (from backend/)
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m ruff format --check .
 .\.venv\Scripts\python.exe manage.py check
 .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
-.\.venv\Scripts\python.exe manage.py test
+.\.venv\Scripts\python.exe -m coverage run manage.py test
+.\.venv\Scripts\python.exe -m coverage report --fail-under=85
 
-# Frontend (Vitest + TypeScript + Vite production build)
-cd frontend
+# Frontend (from frontend/)
+npm run lint
+npx tsc --noEmit
 npm test -- --run
 npm run build
 ```
 
----
-
-## 17. Security Considerations
-
-- Organization-level queryset isolation via `OrganizationScopedMixin`.
-- `DataSourceSerializer` rejects and masks sensitive keys (`password`, `secret`, `token`, `api_key`).
-- No hardcoded secrets or credentials anywhere in source control.
-- Full security details: [docs/SECURITY.md](docs/SECURITY.md).
+### GitHub Actions Workflows
+- **[CI](.github/workflows/ci.yml):** Runs Ruff lint/format checks, Django system/migration checks, backend test suite with `>=85%` coverage gate, ESLint, `tsc --noEmit`, Vitest, and Vite production build.
+- **[Infrastructure Integration](.github/workflows/infrastructure-integration.yml):** Provisions live **PostgreSQL 16**, **Redis 7**, two **Celery workers**, and **Celery Beat** to verify migrations, `scripts/verify_postgres.py`, full backend tests, and multi-worker concurrency.
+- **[Security Dependency Audit](.github/workflows/security.yml):** Runs `pip-audit` (`--strict`, JSON artifact) on Python production dependencies and `npm audit --audit-level=high` on frontend dependencies.
+- **[Docker Build & Deployment Simulation](.github/workflows/docker-build.yml):** Builds the production `backend/Dockerfile` via Buildx (no publish), inspects non-root/Gunicorn/healthcheck/secret-exclusion properties, validates `docker-compose.yml`, and simulates a full PostgreSQL 16 + Redis 7 + Gunicorn + Celery Worker/Beat deployment.
 
 ---
 
-## 18. Project Roadmap
+## Documentation Index
 
-See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for completed phases and Phase 3 roadmap items (Celery/Redis async workers, live Oracle sandbox verification, PDF reports).
+### Technical & Operational
+- [Architecture Guide](docs/ARCHITECTURE.md)
+- [API Reference](docs/API_REFERENCE.md)
+- [Enterprise Demo Runbook](docs/DEMO_RUNBOOK.md)
+- [Deployment Readiness & Security Checklist](docs/DEPLOYMENT_READINESS.md)
+- [Security Architecture](docs/SECURITY.md)
+- [Roadmap & Known Limitations](docs/ROADMAP.md)
 
----
-
-## 19. Contribution Guidelines
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-
----
-
-## 20. License
-
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+### Product, Evaluation & Commercialization
+- [Product Positioning](docs/PRODUCT_POSITIONING.md)
+- [Product One-Pager](docs/PRODUCT_ONE_PAGER.md)
+- [Founder & CTO Technical Brief](docs/FOUNDER_TECHNICAL_BRIEF.md)
+- [Technical Case Study](docs/TECHNICAL_CASE_STUDY.md)
+- [Product Demo Script (7-Min)](docs/PRODUCT_DEMO_SCRIPT.md)
+- [Product Showcase & UI Audit](docs/PRODUCT_SHOWCASE_AUDIT.md)
+- [Business Value & Illustrative ROI Model](docs/BUSINESS_VALUE_AND_ROI.md)
+- [Competitive Landscape](docs/COMPETITIVE_LANDSCAPE.md)
+- [Startup Opportunity Map](docs/STARTUP_OPPORTUNITY_MAP.md)
+- [Product Limitations](docs/PRODUCT_LIMITATIONS.md)
+- [Career Positioning](docs/CAREER_POSITIONING.md)
+- [Startup Outreach Templates](docs/STARTUP_OUTREACH_TEMPLATES.md)
+- [30-Day Commercialization Roadmap](docs/30_DAY_COMMERCIALIZATION_ROADMAP.md)

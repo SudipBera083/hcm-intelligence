@@ -1,0 +1,64 @@
+[project]
+name = "hcm-intelligence-backend"
+version = "0.5.0"
+description = "AI-powered enterprise HR data quality, reconciliation, and integration intelligence backend."
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+dev = [
+    "ruff==0.17.6",
+    "coverage==7.18.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+exclude = [
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "**/migrations/*.py",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort import sorting
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "DJ",   # flake8-django
+]
+ignore = [
+    "E501", # line length handled by formatter; existing files not bulk-reformatted
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone verification/benchmark scripts must configure DJANGO_SETTINGS_MODULE and call django.setup() before importing Django apps.
+"scripts/*.py" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"
+
+[tool.coverage.run]
+source = ["apps", "config"]
+omit = [
+    "*/migrations/*",
+    "*/tests*.py",
+    "*/tests/*",
+    "config/asgi.py",
+    "config/wsgi.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

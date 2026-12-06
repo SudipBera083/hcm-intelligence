@@ -92,9 +92,7 @@ class QualityAndDashboardTests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data["status"], AIInvestigation.Status.AI_DISABLED)
-        self.assertTrue(
-            any("VAL-004" in f for f in res.data["confirmed_facts_json"])
-        )
+        self.assertTrue(any("VAL-004" in f for f in res.data["confirmed_facts_json"]))
         self.assertGreater(len(res.data["possible_causes_json"]), 0)
 
 
@@ -122,34 +120,64 @@ class Phase2IntelligenceEngineTests(APITestCase):
     def test_identity_resolution_exact_field_duplicate_and_missing(self):
         # Exact match across systems (NOT a duplicate!)
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-1",
-            employee_number="E-100", full_name="Alice One", email="alice@example.test",
-            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
-            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("100000"),
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-1",
+            employee_number="E-100",
+            full_name="Alice One",
+            email="alice@example.test",
+            hire_date=date(2023, 1, 1),
+            effective_date=date(2024, 1, 1),
+            department="Eng",
+            employment_status="ACTIVE",
+            salary_amount=Decimal("100000"),
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-1",
-            employee_number="E-100", full_name="Alice One", email="alice@example.test",
-            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
-            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("100000"),
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-1",
+            employee_number="E-100",
+            full_name="Alice One",
+            email="alice@example.test",
+            hire_date=date(2023, 1, 1),
+            effective_date=date(2024, 1, 1),
+            department="Eng",
+            employment_status="ACTIVE",
+            salary_amount=Decimal("100000"),
         )
         # Configurable field match (missing employee_number in B, matched by email)
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-2",
-            employee_number="E-200", full_name="Bob Two", email="bob@example.test",
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-2",
+            employee_number="E-200",
+            full_name="Bob Two",
+            email="bob@example.test",
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-2",
-            employee_number="", full_name="Bob Two", email="bob@example.test",
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-2",
+            employee_number="",
+            full_name="Bob Two",
+            email="bob@example.test",
         )
         # Intra-source duplicate in Source B
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-3A",
-            employee_number="E-300", full_name="Cara Three", email="cara@example.test",
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-3A",
+            employee_number="E-300",
+            full_name="Cara Three",
+            email="cara@example.test",
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-3B",
-            employee_number="E-300", full_name="Cara Three", email="cara@example.test",
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-3B",
+            employee_number="E-300",
+            full_name="Cara Three",
+            email="cara@example.test",
         )
 
         summary = resolve_identities(self.org, self.src_a, self.src_b)
@@ -165,22 +193,38 @@ class Phase2IntelligenceEngineTests(APITestCase):
 
     def test_reconciliation_salary_effective_date_and_missing_detection(self):
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-1",
-            employee_number="E-101", full_name="Dana", email="dana@example.test",
-            department="Product", employment_status="ACTIVE",
-            hire_date=date(2022, 1, 1), effective_date=date(2024, 1, 1),
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-1",
+            employee_number="E-101",
+            full_name="Dana",
+            email="dana@example.test",
+            department="Product",
+            employment_status="ACTIVE",
+            hire_date=date(2022, 1, 1),
+            effective_date=date(2024, 1, 1),
             salary_amount=Decimal("120000.00"),
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-1",
-            employee_number="E-101", full_name="Dana", email="dana@example.test",
-            department="Product", employment_status="ACTIVE",
-            hire_date=date(2022, 1, 1), effective_date=date(2024, 6, 1),
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-1",
+            employee_number="E-101",
+            full_name="Dana",
+            email="dana@example.test",
+            department="Product",
+            employment_status="ACTIVE",
+            hire_date=date(2022, 1, 1),
+            effective_date=date(2024, 6, 1),
             salary_amount=Decimal("130000.00"),
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-2",
-            employee_number="E-102", full_name="Eli", email="eli@example.test",
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-2",
+            employee_number="E-102",
+            full_name="Eli",
+            email="eli@example.test",
         )
 
         job = run_reconciliation(self.org, self.src_a, self.src_b, actor=self.user)
@@ -196,30 +240,48 @@ class Phase2IntelligenceEngineTests(APITestCase):
 
     def test_validation_engine_and_scoring_engine(self):
         ValidationRule.objects.create(
-            organization=self.org, rule_code="VAL-004", name="Email",
-            category=ValidationRule.Category.FORMAT, severity=ValidationRule.Severity.HIGH,
+            organization=self.org,
+            rule_code="VAL-004",
+            name="Email",
+            category=ValidationRule.Category.FORMAT,
+            severity=ValidationRule.Severity.HIGH,
             target_field="email",
         )
         ValidationRule.objects.create(
-            organization=self.org, rule_code="VAL-009", name="Negative Salary",
-            category=ValidationRule.Category.BUSINESS_RULE, severity=ValidationRule.Severity.CRITICAL,
+            organization=self.org,
+            rule_code="VAL-009",
+            name="Negative Salary",
+            category=ValidationRule.Category.BUSINESS_RULE,
+            severity=ValidationRule.Severity.CRITICAL,
             target_field="salary_amount",
         )
         ValidationRule.objects.create(
-            organization=self.org, rule_code="VAL-010", name="Assignment Status",
-            category=ValidationRule.Category.BUSINESS_RULE, severity=ValidationRule.Severity.MEDIUM,
+            organization=self.org,
+            rule_code="VAL-010",
+            name="Assignment Status",
+            category=ValidationRule.Category.BUSINESS_RULE,
+            severity=ValidationRule.Severity.MEDIUM,
             target_field="assignment_status",
         )
 
         emp = Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-9",
-            employee_number="E-900", full_name="Bad Record", email="not-an-email",
-            department="Ops", employment_status="ACTIVE",
-            hire_date=date(2023, 1, 1), salary_amount=Decimal("-100.00"),
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-9",
+            employee_number="E-900",
+            full_name="Bad Record",
+            email="not-an-email",
+            department="Ops",
+            employment_status="ACTIVE",
+            hire_date=date(2023, 1, 1),
+            salary_amount=Decimal("-100.00"),
         )
         Assignment.objects.create(
-            organization=self.org, employee=emp, data_source=self.src_a,
-            external_assignment_id="ASG-9", assignment_number="A-9",
+            organization=self.org,
+            employee=emp,
+            data_source=self.src_a,
+            external_assignment_id="ASG-9",
+            assignment_number="A-9",
             assignment_status="INVALID_ASG_STATUS",
         )
 
@@ -234,20 +296,29 @@ class Phase2IntelligenceEngineTests(APITestCase):
 
     def test_csv_exports_and_organization_isolation(self):
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-1",
-            employee_number="E-1", full_name="Visible Employee",
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-1",
+            employee_number="E-1",
+            full_name="Visible Employee",
         )
         other_src = DataSource.objects.create(
-            organization=self.other_org, name="Other Source",
+            organization=self.other_org,
+            name="Other Source",
             source_type=DataSource.SourceType.MOCK_HRIS,
         )
         Employee.objects.create(
-            organization=self.other_org, data_source=other_src, external_record_id="O-1",
-            employee_number="E-SECRET", full_name="Hidden Employee",
+            organization=self.other_org,
+            data_source=other_src,
+            external_record_id="O-1",
+            employee_number="E-SECRET",
+            full_name="Hidden Employee",
         )
         IntegrationExecution.objects.create(
-            organization=self.org, data_source=self.src_a,
-            status=IntegrationExecution.Status.SUCCESS, records_processed=1,
+            organization=self.org,
+            data_source=self.src_a,
+            status=IntegrationExecution.Status.SUCCESS,
+            records_processed=1,
         )
 
         for rtype in ("employees", "validations", "reconciliations", "executions"):
@@ -273,14 +344,24 @@ class Day3GeminiInvestigationTests(APITestCase):
             organization=self.org, name="BambooHR", source_type=DataSource.SourceType.MOCK_HRIS
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A-1",
-            employee_number="E-501", full_name="Salary Emp", department="Eng",
-            employment_status="TERMINATED", salary_amount=Decimal("120000"),
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A-1",
+            employee_number="E-501",
+            full_name="Salary Emp",
+            department="Eng",
+            employment_status="TERMINATED",
+            salary_amount=Decimal("120000"),
         )
         Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B-1",
-            employee_number="E-501", full_name="Salary Emp", department="Eng",
-            employment_status="ACTIVE", salary_amount=Decimal("135000"),
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B-1",
+            employee_number="E-501",
+            full_name="Salary Emp",
+            department="Eng",
+            employment_status="ACTIVE",
+            salary_amount=Decimal("135000"),
         )
         run_reconciliation(self.org, self.src_a, self.src_b, actor=self.user)
         self.client.force_authenticate(user=self.user)
@@ -430,17 +511,31 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
         self.assertEqual(res.data["kpis"]["integration_reliability_score"], 100.0)
 
     def test_drift_tracking_recurring_and_resolved_and_risk_scoring(self):
-        emp_a = Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="A1",
-            employee_number="E-700", full_name="Drift User", email="d@example.test",
-            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("100000"),
-            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
+        Employee.objects.create(
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="A1",
+            employee_number="E-700",
+            full_name="Drift User",
+            email="d@example.test",
+            department="Eng",
+            employment_status="ACTIVE",
+            salary_amount=Decimal("100000"),
+            hire_date=date(2023, 1, 1),
+            effective_date=date(2024, 1, 1),
         )
         emp_b = Employee.objects.create(
-            organization=self.org, data_source=self.src_b, external_record_id="B1",
-            employee_number="E-700", full_name="Drift User", email="d@example.test",
-            department="Eng", employment_status="ACTIVE", salary_amount=Decimal("110000"),
-            hire_date=date(2023, 1, 1), effective_date=date(2024, 1, 1),
+            organization=self.org,
+            data_source=self.src_b,
+            external_record_id="B1",
+            employee_number="E-700",
+            full_name="Drift User",
+            email="d@example.test",
+            department="Eng",
+            employment_status="ACTIVE",
+            salary_amount=Decimal("110000"),
+            hire_date=date(2023, 1, 1),
+            effective_date=date(2024, 1, 1),
         )
 
         # 1st reconciliation -> OPEN drift
@@ -483,14 +578,20 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
         )
         now = timezone.now()
         IntegrationExecution.objects.create(
-            organization=self.org, data_source=self.src_a,
+            organization=self.org,
+            data_source=self.src_a,
             status=IntegrationExecution.Status.SUCCESS,
-            duration_ms=50, records_processed=10, completed_at=now,
+            duration_ms=50,
+            records_processed=10,
+            completed_at=now,
         )
         IntegrationExecution.objects.create(
-            organization=self.org, data_source=self.src_a,
+            organization=self.org,
+            data_source=self.src_a,
             status=IntegrationExecution.Status.FAILED,
-            duration_ms=500, records_processed=0, retry_count=1,
+            duration_ms=500,
+            records_processed=0,
+            retry_count=1,
         )
 
         res = self.client.get(reverse("executive-analytics"))
@@ -504,22 +605,26 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
 
         # Date-range filtering in the future returns 0 executions
         future = (now + timedelta(days=5)).strftime("%Y-%m-%d")
-        res_filtered = self.client.get(
-            reverse("executive-analytics"), {"start_date": future}
-        )
+        res_filtered = self.client.get(reverse("executive-analytics"), {"start_date": future})
         self.assertEqual(res_filtered.data["integration_analytics"]["total_executions"], 0)
 
     def test_root_cause_grouping_and_large_dataset_and_isolation(self):
-        rule = ValidationRule.objects.create(
-            organization=self.org, rule_code="VAL-004", name="Email",
-            category=ValidationRule.Category.FORMAT, severity=ValidationRule.Severity.HIGH,
+        ValidationRule.objects.create(
+            organization=self.org,
+            rule_code="VAL-004",
+            name="Email",
+            category=ValidationRule.Category.FORMAT,
+            severity=ValidationRule.Severity.HIGH,
             target_field="email",
         )
         emps = [
             Employee(
-                organization=self.org, data_source=self.src_a,
-                external_record_id=f"L-{i}", employee_number=f"E-L{i}",
-                full_name=f"Synth {i}", email="bad-email",
+                organization=self.org,
+                data_source=self.src_a,
+                external_record_id=f"L-{i}",
+                employee_number=f"E-L{i}",
+                full_name=f"Synth {i}",
+                email="bad-email",
             )
             for i in range(120)
         ]
@@ -548,12 +653,15 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
 
     def test_cross_tenant_employee_idor_and_sla_fk_idor_blocked(self):
         other_src = DataSource.objects.create(
-            organization=self.other_org, name="Other Src",
+            organization=self.other_org,
+            name="Other Src",
             source_type=DataSource.SourceType.MOCK_HRIS,
         )
         other_emp = Employee.objects.create(
-            organization=self.other_org, data_source=other_src,
-            external_record_id="O-99", employee_number="E-OTHER-99",
+            organization=self.other_org,
+            data_source=other_src,
+            external_record_id="O-99",
+            employee_number="E-OTHER-99",
             full_name="Secret Employee",
         )
         # Org A cannot retrieve Org B's employee by UUID
@@ -577,24 +685,44 @@ class Day5ExecutiveAnalyticsTests(APITestCase):
         # 2 employees x 6 required fields = 12 cells.
         # Emp 1 has all 6 populated (6/6). Emp 2 has 4 populated (missing hire_date, salary_amount) (4/6).
         # Completeness = 10 / 12 = 83.3%
-        e1 = Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="S-1",
-            employee_number="E-S1", full_name="One", email="one@example.test",
-            department="Eng", hire_date=date(2023, 1, 1), salary_amount=Decimal("100000"),
+        Employee.objects.create(
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="S-1",
+            employee_number="E-S1",
+            full_name="One",
+            email="one@example.test",
+            department="Eng",
+            hire_date=date(2023, 1, 1),
+            salary_amount=Decimal("100000"),
         )
         e2 = Employee.objects.create(
-            organization=self.org, data_source=self.src_a, external_record_id="S-2",
-            employee_number="E-S2", full_name="Two", email="bad",
-            department="Eng", hire_date=None, salary_amount=None,
+            organization=self.org,
+            data_source=self.src_a,
+            external_record_id="S-2",
+            employee_number="E-S2",
+            full_name="Two",
+            email="bad",
+            department="Eng",
+            hire_date=None,
+            salary_amount=None,
         )
         rule_fmt = ValidationRule.objects.create(
-            organization=self.org, rule_code="VAL-004", name="Email",
-            category=ValidationRule.Category.FORMAT, severity=ValidationRule.Severity.MEDIUM,
+            organization=self.org,
+            rule_code="VAL-004",
+            name="Email",
+            category=ValidationRule.Category.FORMAT,
+            severity=ValidationRule.Severity.MEDIUM,
             target_field="email",
         )
         ValidationResult.objects.create(
-            organization=self.org, data_source=self.src_a, employee=e2, rule=rule_fmt,
-            employee_identifier="E-S2", severity="MEDIUM", error_description="Bad email",
+            organization=self.org,
+            data_source=self.src_a,
+            employee=e2,
+            rule=rule_fmt,
+            employee_identifier="E-S2",
+            severity="MEDIUM",
+            error_description="Bad email",
         )
         scores = calculate_quality_scores(self.org)
         self.assertEqual(scores["completeness"], 83.3)

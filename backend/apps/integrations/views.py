@@ -145,9 +145,7 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
         if result.success and extraction and extraction.success and extraction.employees:
             sync_counts = ingest_extracted_records(org, data_source, extraction)
 
-        emp_count = Employee.objects.filter(
-            organization=org, data_source=data_source
-        ).count()
+        emp_count = Employee.objects.filter(organization=org, data_source=data_source).count()
 
         if result.success and (extraction is None or extraction.success):
             exec_status = IntegrationExecution.Status.SUCCESS
@@ -166,9 +164,7 @@ class DataSourceViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
             err_msg = extraction.error_message
 
         is_ok = exec_status == IntegrationExecution.Status.SUCCESS
-        processed = (
-            sync_counts.extracted if sync_counts else (emp_count if is_ok else 0)
-        )
+        processed = sync_counts.extracted if sync_counts else (emp_count if is_ok else 0)
 
         execution = IntegrationExecution.objects.create(
             organization=org,
@@ -321,9 +317,7 @@ class SyncScheduleViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         instance = serializer.save()
-        instance.next_run_at = (
-            compute_next_run(instance.frequency) if instance.is_enabled else None
-        )
+        instance.next_run_at = compute_next_run(instance.frequency) if instance.is_enabled else None
         instance.save(update_fields=["next_run_at", "updated_at"])
 
     @action(detail=True, methods=["post"], url_path="trigger")

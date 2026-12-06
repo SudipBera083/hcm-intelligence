@@ -45,9 +45,7 @@ class EmployeeValidationSummarySerializer(serializers.ModelSerializer):
 
 class EmployeeListSerializer(serializers.ModelSerializer):
     data_source_name = serializers.CharField(source="data_source.name", read_only=True)
-    data_source_type = serializers.CharField(
-        source="data_source.source_type", read_only=True
-    )
+    data_source_type = serializers.CharField(source="data_source.source_type", read_only=True)
     open_validation_issues = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:

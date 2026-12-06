@@ -45,7 +45,6 @@ from apps.integrations.tasks import (
     check_redis_health,
     classify_task_exception,
     dispatch_background_task,
-    task_dispatch_due_schedules,
     task_sync_data_source,
 )
 
@@ -65,8 +64,12 @@ def poll_task_completion(task_run_id, timeout_seconds: int = 30) -> BackgroundTa
 
 def main() -> None:
     assert connection.vendor == "postgresql", f"Expected postgresql, got {connection.vendor}"
-    assert not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", True), "Expected CELERY_TASK_ALWAYS_EAGER=False"
-    assert os.getenv("ORACLE_HCM_ALLOW_LIVE", "false").lower() == "false", "ORACLE_HCM_ALLOW_LIVE must be false"
+    assert not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", True), (
+        "Expected CELERY_TASK_ALWAYS_EAGER=False"
+    )
+    assert os.getenv("ORACLE_HCM_ALLOW_LIVE", "false").lower() == "false", (
+        "ORACLE_HCM_ALLOW_LIVE must be false"
+    )
 
     suffix = uuid.uuid4().hex[:8]
     org_a = None
@@ -83,7 +86,9 @@ def main() -> None:
         print("[PASS] 1. Redis live PING and check_redis_health()")
 
         # Safe degraded behavior when broker is unreachable (no credential leakage)
-        with patch.object(settings, "CELERY_BROKER_URL", "redis://:ci_secret_token@127.0.0.1:6399/0"):
+        with patch.object(
+            settings, "CELERY_BROKER_URL", "redis://:ci_secret_token@127.0.0.1:6399/0"
+        ):
             degraded = check_redis_health()
             assert degraded["available"] is False
             assert "ci_secret_token" not in degraded.get("error", "")
@@ -97,13 +102,19 @@ def main() -> None:
         assert worker_health["verified"] is True, f"Worker health not verified: {worker_health}"
         assert worker_health["available"] is True, f"No active workers: {worker_health}"
         assert worker_health["active_workers"] >= 1, f"Expected >=1 worker, got {worker_health}"
-        print(f"[PASS] 3. Live Celery worker ping: active_workers={worker_health['active_workers']}")
+        print(
+            f"[PASS] 3. Live Celery worker ping: active_workers={worker_health['active_workers']}"
+        )
 
         # ------------------------------------------------------------------
         # 3. Synthetic Orgs & Sources Setup
         # ------------------------------------------------------------------
-        org_a = Organization.objects.create(name=f"Cloud Org A {suffix}", slug=f"cloud-org-a-{suffix}")
-        org_b = Organization.objects.create(name=f"Cloud Org B {suffix}", slug=f"cloud-org-b-{suffix}")
+        org_a = Organization.objects.create(
+            name=f"Cloud Org A {suffix}", slug=f"cloud-org-a-{suffix}"
+        )
+        org_b = Organization.objects.create(
+            name=f"Cloud Org B {suffix}", slug=f"cloud-org-b-{suffix}"
+        )
         ds_a = DataSource.objects.create(
             organization=org_a,
             name=f"Cloud Mock HRIS A {suffix}",
@@ -163,11 +174,17 @@ def main() -> None:
         )
         assert created is True
         finished = poll_task_completion(task_run.id, timeout_seconds=30)
-        assert finished.status == BackgroundTaskRun.Status.COMPLETED, f"Task failed: {finished.error_message}"
+        assert finished.status == BackgroundTaskRun.Status.COMPLETED, (
+            f"Task failed: {finished.error_message}"
+        )
         assert finished.started_at is not None and finished.completed_at is not None
         assert finished.duration_ms >= 1
-        assert finished.result_json.get("records_extracted", 0) >= 1, f"Expected >=1 extracted: {finished.result_json}"
-        assert finished.result_json.get("records_created", 0) >= 1, f"Expected >=1 created: {finished.result_json}"
+        assert finished.result_json.get("records_extracted", 0) >= 1, (
+            f"Expected >=1 extracted: {finished.result_json}"
+        )
+        assert finished.result_json.get("records_created", 0) >= 1, (
+            f"Expected >=1 created: {finished.result_json}"
+        )
         assert Employee.objects.filter(organization=org_a, data_source=ds_a).count() >= 1
         assert Employee.objects.filter(organization=org_b, data_source=ds_a).count() == 0
         print(f"[PASS] 4. Real async task COMPLETED in {finished.duration_ms}ms (id={finished.id})")
@@ -191,9 +208,13 @@ def main() -> None:
         assert failed_finished.retry_count == 0, (
             f"Expected 0 retries for permanent DataSource.DoesNotExist, got {failed_finished.retry_count}"
         )
-        assert "PERMANENT_MISSING_RESOURCE" in failed_finished.error_message, failed_finished.error_message
+        assert "PERMANENT_MISSING_RESOURCE" in failed_finished.error_message, (
+            failed_finished.error_message
+        )
         assert "DoesNotExist" in failed_finished.error_message, failed_finished.error_message
-        assert "DataSource matching query does not exist" in failed_finished.error_message, failed_finished.error_message
+        assert "DataSource matching query does not exist" in failed_finished.error_message, (
+            failed_finished.error_message
+        )
         assert AuditLog.objects.filter(
             organization=org_a,
             action="BACKGROUND_TASK_PERMANENT_FAILURE",
@@ -202,7 +223,9 @@ def main() -> None:
         assert classify_task_exception(TimeoutError("timeout"))[0] is True
         assert classify_task_exception(ConnectionError("conn"))[0] is True
         assert classify_task_exception(InvalidTaskConfigurationError("bad"))[0] is False
-        print(f"[PASS] 5. Permanent failure fast-failed without retry (status=FAILED, retries={failed_finished.retry_count})")
+        print(
+            f"[PASS] 5. Permanent failure fast-failed without retry (status=FAILED, retries={failed_finished.retry_count})"
+        )
 
         # ------------------------------------------------------------------
         # 6. Multi-Worker Concurrent Idempotency & Partial Unique Constraint
@@ -270,7 +293,9 @@ def main() -> None:
             raise AssertionError("Expected IntegrityError from partial unique constraint")
         except IntegrityError:
             pass
-        print("[PASS] 6. Multi-worker concurrent idempotency, org isolation & partial unique constraint")
+        print(
+            "[PASS] 6. Multi-worker concurrent idempotency, org isolation & partial unique constraint"
+        )
 
         # ------------------------------------------------------------------
         # 7. Live Celery Beat Scheduled Execution

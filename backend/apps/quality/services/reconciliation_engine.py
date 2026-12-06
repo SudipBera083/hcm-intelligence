@@ -24,9 +24,21 @@ from .analytics_engine import record_quality_snapshot, sync_drift_from_reconcili
 from .identity_resolution import resolve_identities
 
 DEFAULT_COMPARISON_FIELDS = [
-    ("salary_amount", ReconciliationResult.MismatchType.SALARY_MISMATCH, ValidationRule.Severity.HIGH),
-    ("employment_status", ReconciliationResult.MismatchType.STATUS_MISMATCH, ValidationRule.Severity.CRITICAL),
-    ("effective_date", ReconciliationResult.MismatchType.DATE_MISMATCH, ValidationRule.Severity.MEDIUM),
+    (
+        "salary_amount",
+        ReconciliationResult.MismatchType.SALARY_MISMATCH,
+        ValidationRule.Severity.HIGH,
+    ),
+    (
+        "employment_status",
+        ReconciliationResult.MismatchType.STATUS_MISMATCH,
+        ValidationRule.Severity.CRITICAL,
+    ),
+    (
+        "effective_date",
+        ReconciliationResult.MismatchType.DATE_MISMATCH,
+        ValidationRule.Severity.MEDIUM,
+    ),
     ("department", ReconciliationResult.MismatchType.FIELD_MISMATCH, ValidationRule.Severity.LOW),
     ("email", ReconciliationResult.MismatchType.FIELD_MISMATCH, ValidationRule.Severity.MEDIUM),
     ("full_name", ReconciliationResult.MismatchType.FIELD_MISMATCH, ValidationRule.Severity.MEDIUM),

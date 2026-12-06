@@ -237,7 +237,7 @@ class WebhookEndpointSerializer(serializers.ModelSerializer):
         try:
             return validate_webhook_url(value)
         except ValueError as exc:
-            raise serializers.ValidationError(str(exc))
+            raise serializers.ValidationError(str(exc)) from exc
 
 
 class WebhookDeliverySerializer(serializers.ModelSerializer):
