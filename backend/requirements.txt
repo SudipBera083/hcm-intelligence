@@ -11,5 +11,5 @@ redis>=5.0,<8.0
 packaging>=24.0,<27.0
 reportlab>=4.2,<5.0
 gunicorn>=23.0,<26.0
-# For PostgreSQL in production:
-# psycopg[binary]>=3.2,<4.0
+whitenoise>=6.8,<7.0
+psycopg[binary]>=3.2,<4.0

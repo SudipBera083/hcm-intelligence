@@ -5,6 +5,7 @@ Django settings for HCM Intelligence backend.
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -51,6 +52,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -79,28 +81,69 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# Database configuration: PostgreSQL in production, SQLite fallback for local dev
-DB_ENGINE = os.getenv("DB_ENGINE", "sqlite").lower()
-
-if DB_ENGINE == "postgresql":
-    DATABASES = {
-        "default": {
+def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE_DIR) -> dict:
+    """Build Django DATABASES config supporting DATABASE_URL (Neon), POSTGRES_*, or SQLite."""
+    environ = os.environ if env is None else env
+    database_url = environ.get("DATABASE_URL", "").strip()
+    if database_url.startswith(("postgres://", "postgresql://")):
+        parsed = urlparse(database_url)
+        query = parse_qs(parsed.query)
+        options: dict[str, str] = {}
+        sslmode = (query.get("sslmode") or [environ.get("POSTGRES_SSLMODE", "").strip()])[0]
+        if not sslmode and not debug:
+            sslmode = "require"
+        if sslmode:
+            options["sslmode"] = sslmode
+        if "channel_binding" in query and query["channel_binding"]:
+            options["channel_binding"] = query["channel_binding"][0]
+        db_cfg: dict = {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.getenv("POSTGRES_DB", "hcm_intelligence"),
-            "USER": os.getenv("POSTGRES_USER", "hcm_user"),
-            "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
-            "HOST": os.getenv("POSTGRES_HOST", "localhost"),
-            "PORT": os.getenv("POSTGRES_PORT", "5432"),
+            "NAME": unquote(parsed.path.lstrip("/")) or "hcm_intelligence",
+            "USER": unquote(parsed.username or ""),
+            "PASSWORD": unquote(parsed.password or ""),
+            "HOST": parsed.hostname or "localhost",
+            "PORT": str(parsed.port or 5432),
+            "CONN_MAX_AGE": int(environ.get("DB_CONN_MAX_AGE", "60")),
+            "CONN_HEALTH_CHECKS": True,
         }
-    }
-else:
-    _sqlite_path = os.getenv("SQLITE_DB_PATH", "").strip()
-    DATABASES = {
+        if options:
+            db_cfg["OPTIONS"] = options
+        return {"default": db_cfg}
+
+    db_engine = environ.get("DB_ENGINE", "sqlite").lower()
+    if db_engine == "postgresql":
+        sslmode = environ.get("POSTGRES_SSLMODE", "").strip()
+        if not sslmode and not debug:
+            sslmode = "require"
+        db_cfg = {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": environ.get("POSTGRES_DB", "hcm_intelligence"),
+            "USER": environ.get("POSTGRES_USER", "hcm_user"),
+            "PASSWORD": environ.get("POSTGRES_PASSWORD", ""),
+            "HOST": environ.get("POSTGRES_HOST", "localhost"),
+            "PORT": environ.get("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": int(environ.get("DB_CONN_MAX_AGE", "60")),
+            "CONN_HEALTH_CHECKS": True,
+        }
+        if sslmode:
+            db_cfg["OPTIONS"] = {"sslmode": sslmode}
+        return {"default": db_cfg}
+
+    _sqlite_path = environ.get("SQLITE_DB_PATH", "").strip()
+    return {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": Path(_sqlite_path) if _sqlite_path else BASE_DIR / "db.sqlite3",
+            "NAME": Path(_sqlite_path) if _sqlite_path else base_dir / "db.sqlite3",
         }
     }
+
+
+DATABASES = build_database_config(debug=DEBUG, base_dir=BASE_DIR)
+DB_ENGINE = (
+    "postgresql"
+    if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql"
+    else "sqlite"
+)
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -117,6 +160,15 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # CORS
@@ -224,12 +276,20 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = False
 CELERY_TASK_DEFAULT_RETRY_DELAY = 5
 CELERY_TASK_MAX_RETRIES = 3
-CELERY_BEAT_SCHEDULE = {
-    "dispatch-due-sync-schedules": {
-        "task": "apps.integrations.tasks.task_dispatch_due_schedules",
-        "schedule": int(os.getenv("CELERY_BEAT_POLL_SECONDS", "60")),
-    },
-}
+CELERY_BEAT_ENABLED = os.getenv(
+    "CELERY_BEAT_ENABLED",
+    "False" if CELERY_TASK_ALWAYS_EAGER else "True",
+).lower() in ("true", "1", "yes")
+CELERY_BEAT_SCHEDULE = (
+    {
+        "dispatch-due-sync-schedules": {
+            "task": "apps.integrations.tasks.task_dispatch_due_schedules",
+            "schedule": int(os.getenv("CELERY_BEAT_POLL_SECONDS", "60")),
+        },
+    }
+    if CELERY_BEAT_ENABLED
+    else {}
+)
 TASK_STALE_RUNNING_SECONDS = int(os.getenv("TASK_STALE_RUNNING_SECONDS", "1800"))
 
 # Production Security Hardening (active only when DEBUG=False)
@@ -266,9 +326,11 @@ def validate_production_settings(
         raise ImproperlyConfigured(
             "DJANGO_ALLOWED_HOSTS must list explicit hostnames (not empty or '*') when DJANGO_DEBUG=False."
         )
-    if db_engine == "postgresql" and (
-        not postgres_password.strip() or postgres_password.strip() == "change-me"
-    ):
+    if db_engine != "postgresql":
+        raise ImproperlyConfigured(
+            "SQLite is not allowed when DJANGO_DEBUG=False; configure DATABASE_URL or DB_ENGINE=postgresql."
+        )
+    if not postgres_password.strip() or postgres_password.strip() == "change-me":
         raise ImproperlyConfigured(
             "POSTGRES_PASSWORD must be configured with a non-placeholder value when DB_ENGINE=postgresql and DJANGO_DEBUG=False."
         )
@@ -280,9 +342,11 @@ if not DEBUG:
         secret_key=SECRET_KEY,
         allowed_hosts=ALLOWED_HOSTS,
         db_engine=DB_ENGINE,
-        postgres_password=os.getenv("POSTGRES_PASSWORD", ""),
+        postgres_password=DATABASES["default"].get("PASSWORD", ""),
     )
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").lower() in ("true", "1")
+    SECURE_REDIRECT_EXEMPT = [r"^api/health/"]
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
