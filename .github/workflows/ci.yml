@@ -39,7 +39,7 @@ jobs:
       - name: Run Django system & migration checks
         env:
           DJANGO_SECRET_KEY: ci-test-secret-key-not-for-production
-          DJANGO_DEBUG: "False"
+          DJANGO_DEBUG: "True"
           DB_ENGINE: sqlite
           ORACLE_HCM_ALLOW_LIVE: "false"
         run: |
