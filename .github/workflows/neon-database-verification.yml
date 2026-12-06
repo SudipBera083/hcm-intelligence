@@ -1,0 +1,81 @@
+name: Neon PostgreSQL Verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-neon-database:
+    name: Read-Only Neon PostgreSQL Connectivity Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify NEON_DATABASE_URL secret is configured
+        env:
+          HAS_NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL != '' }}
+        run: |
+          if [ "$HAS_NEON_DATABASE_URL" != "true" ]; then
+            echo "::error::Missing required GitHub repository secret NEON_DATABASE_URL."
+            exit 1
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Django database check and read-only connectivity verification
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          DJANGO_DEBUG: "True"
+          DJANGO_SECRET_KEY: ci-diagnostic-secret-key-not-for-production
+          ORACLE_HCM_ALLOW_LIVE: "false"
+        run: |
+          python manage.py check --database default
+          python manage.py showmigrations --plan
+          python - <<'PY'
+          import os
+          import sys
+
+          import django
+          from django.db import DatabaseError, connection
+
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+          django.setup()
+
+          if connection.vendor != "postgresql":
+              print(
+                  f"::error::Expected PostgreSQL backend, got {connection.vendor!r}. "
+                  "Verify NEON_DATABASE_URL uses a postgres:// or postgresql:// scheme."
+              )
+              sys.exit(1)
+
+          try:
+              with connection.cursor() as cursor:
+                  cursor.execute("SELECT 1")
+                  row = cursor.fetchone()
+                  if not row or row[0] != 1:
+                      print("::error::Unexpected SELECT 1 result from PostgreSQL.")
+                      sys.exit(1)
+          except (DatabaseError, Exception) as exc:
+              print(
+                  f"::error::Read-only PostgreSQL connectivity check failed ({exc.__class__.__name__})."
+              )
+              sys.exit(1)
+
+          print("Read-only Neon PostgreSQL connectivity check passed (vendor=postgresql, SELECT 1=1).")
+          PY
