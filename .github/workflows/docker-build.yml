@@ -98,6 +98,8 @@ jobs:
             -e POSTGRES_PASSWORD="$CI_PG_PASSWORD"
             -e POSTGRES_HOST=hcm-ci-pg
             -e POSTGRES_PORT=5432
+            -e POSTGRES_SSLMODE=disable
+            -e ALLOW_INSECURE_CI_POSTGRES_SSL=true
             -e CELERY_BROKER_URL=redis://hcm-ci-redis:6379/0
             -e CELERY_RESULT_BACKEND=redis://hcm-ci-redis:6379/0
             -e CELERY_TASK_ALWAYS_EAGER=False

@@ -125,6 +125,85 @@ class ProductionConfigValidationTests(SimpleTestCase):
         )["default"]
         self.assertEqual(cfg["OPTIONS"], {"sslmode": "require"})
 
+    def test_build_database_config_allows_explicit_sslmode_disable_for_local_ci(self):
+        cfg = build_database_config(
+            {
+                "DB_ENGINE": "postgresql",
+                "POSTGRES_DB": "hcm",
+                "POSTGRES_USER": "hcm_user",
+                "POSTGRES_PASSWORD": "strong-password",
+                "POSTGRES_HOST": "hcm-ci-pg",
+                "POSTGRES_SSLMODE": "disable",
+                "ALLOW_INSECURE_CI_POSTGRES_SSL": "true",
+            },
+            debug=False,
+            base_dir=Path("/tmp"),
+        )["default"]
+        self.assertEqual(cfg["OPTIONS"], {"sslmode": "disable"})
+
+        url_cfg = build_database_config(
+            {
+                "DATABASE_URL": "postgresql://hcm_user:strong-password@hcm-ci-pg:5432/hcm?sslmode=disable",
+                "ALLOW_INSECURE_CI_POSTGRES_SSL": "true",
+            },
+            debug=False,
+            base_dir=Path("/tmp"),
+        )["default"]
+        self.assertEqual(url_cfg["OPTIONS"], {"sslmode": "disable"})
+
+    def test_production_rejects_explicit_ssl_disablement(self):
+        with self.assertRaises(ImproperlyConfigured):
+            build_database_config(
+                {
+                    "DB_ENGINE": "postgresql",
+                    "POSTGRES_DB": "hcm",
+                    "POSTGRES_USER": "hcm_user",
+                    "POSTGRES_PASSWORD": "strong-password",
+                    "POSTGRES_HOST": "hcm-ci-pg",
+                    "POSTGRES_SSLMODE": "disable",
+                },
+                debug=False,
+                base_dir=Path("/tmp"),
+            )
+
+        for rejected_host in ("ep-cool-host.us-east-2.aws.neon.tech", "production-db"):
+            with self.assertRaises(ImproperlyConfigured):
+                build_database_config(
+                    {
+                        "DB_ENGINE": "postgresql",
+                        "POSTGRES_DB": "hcm",
+                        "POSTGRES_USER": "hcm_user",
+                        "POSTGRES_PASSWORD": "strong-password",
+                        "POSTGRES_HOST": rejected_host,
+                        "POSTGRES_SSLMODE": "disable",
+                        "ALLOW_INSECURE_CI_POSTGRES_SSL": "true",
+                    },
+                    debug=False,
+                    base_dir=Path("/tmp"),
+                )
+
+    def test_database_url_cannot_silently_override_production_ssl_enforcement(self):
+        for bad_url in (
+            "postgresql://neon_user:secret_pw@ep-cool-host.us-east-2.aws.neon.tech:5432/neondb?sslmode=disable",
+            "postgresql://neon_user:secret_pw@ep-cool-host.us-east-2.aws.neon.tech:5432/neondb?sslmode=prefer",
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                build_database_config(
+                    {"DATABASE_URL": bad_url, "ALLOW_INSECURE_CI_POSTGRES_SSL": "true"},
+                    debug=False,
+                    base_dir=Path("/tmp"),
+                )
+
+    def test_build_database_config_no_implicit_ssl_downgrade_for_database_url_in_prod(self):
+        cfg = build_database_config(
+            {
+                "DATABASE_URL": "postgresql://neon_user:secret_pw@ep-cool-host.us-east-2.aws.neon.tech:5432/neondb"
+            },
+            debug=False,
+            base_dir=Path("/tmp"),
+        )["default"]
+        self.assertEqual(cfg["OPTIONS"], {"sslmode": "require"})
+
     def test_build_database_config_defaults_to_sqlite_in_dev(self):
         cfg = build_database_config({}, debug=True, base_dir=Path("/app"))["default"]
         self.assertEqual(cfg["ENGINE"], "django.db.backends.sqlite3")

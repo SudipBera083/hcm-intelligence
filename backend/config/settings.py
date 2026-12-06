@@ -81,6 +81,42 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+
+def _is_local_ci_postgres_host(host: str) -> bool:
+    """Allow insecure SSL disablement only for the exact Docker CI PostgreSQL host."""
+    return host.strip().lower() == "hcm-ci-pg"
+
+
+def _resolve_postgres_sslmode(
+    environ,
+    *,
+    debug: bool,
+    host: str,
+    explicit_sslmode: str,
+) -> str:
+    """Enforce SSL for production PostgreSQL while permitting explicit local/CI disablement."""
+    sslmode = explicit_sslmode.strip()
+    if debug:
+        return sslmode
+    if not sslmode:
+        return "require"
+    if sslmode.lower() in {"disable", "allow", "prefer"}:
+        allow_ci_disable = environ.get(
+            "ALLOW_INSECURE_CI_POSTGRES_SSL", "False"
+        ).strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
+        if allow_ci_disable and _is_local_ci_postgres_host(host):
+            return sslmode.lower()
+        raise ImproperlyConfigured(
+            "Production PostgreSQL (DJANGO_DEBUG=False) requires SSL; "
+            f"sslmode={sslmode!r} is rejected outside explicit local Docker CI."
+        )
+    return sslmode
+
+
 def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE_DIR) -> dict:
     """Build Django DATABASES config supporting DATABASE_URL (Neon), POSTGRES_*, or SQLite."""
     environ = os.environ if env is None else env
@@ -88,10 +124,15 @@ def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE
     if database_url.startswith(("postgres://", "postgresql://")):
         parsed = urlparse(database_url)
         query = parse_qs(parsed.query)
+        host = parsed.hostname or "localhost"
         options: dict[str, str] = {}
-        sslmode = (query.get("sslmode") or [environ.get("POSTGRES_SSLMODE", "").strip()])[0]
-        if not sslmode and not debug:
-            sslmode = "require"
+        raw_sslmode = (query.get("sslmode") or [environ.get("POSTGRES_SSLMODE", "").strip()])[0]
+        sslmode = _resolve_postgres_sslmode(
+            environ,
+            debug=debug,
+            host=host,
+            explicit_sslmode=raw_sslmode,
+        )
         if sslmode:
             options["sslmode"] = sslmode
         if "channel_binding" in query and query["channel_binding"]:
@@ -101,7 +142,7 @@ def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE
             "NAME": unquote(parsed.path.lstrip("/")) or "hcm_intelligence",
             "USER": unquote(parsed.username or ""),
             "PASSWORD": unquote(parsed.password or ""),
-            "HOST": parsed.hostname or "localhost",
+            "HOST": host,
             "PORT": str(parsed.port or 5432),
             "CONN_MAX_AGE": int(environ.get("DB_CONN_MAX_AGE", "60")),
             "CONN_HEALTH_CHECKS": True,
@@ -112,15 +153,19 @@ def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE
 
     db_engine = environ.get("DB_ENGINE", "sqlite").lower()
     if db_engine == "postgresql":
-        sslmode = environ.get("POSTGRES_SSLMODE", "").strip()
-        if not sslmode and not debug:
-            sslmode = "require"
+        host = environ.get("POSTGRES_HOST", "localhost")
+        sslmode = _resolve_postgres_sslmode(
+            environ,
+            debug=debug,
+            host=host,
+            explicit_sslmode=environ.get("POSTGRES_SSLMODE", ""),
+        )
         db_cfg = {
             "ENGINE": "django.db.backends.postgresql",
             "NAME": environ.get("POSTGRES_DB", "hcm_intelligence"),
             "USER": environ.get("POSTGRES_USER", "hcm_user"),
             "PASSWORD": environ.get("POSTGRES_PASSWORD", ""),
-            "HOST": environ.get("POSTGRES_HOST", "localhost"),
+            "HOST": host,
             "PORT": environ.get("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": int(environ.get("DB_CONN_MAX_AGE", "60")),
             "CONN_HEALTH_CHECKS": True,
@@ -140,9 +185,7 @@ def build_database_config(env=None, *, debug: bool = True, base_dir: Path = BASE
 
 DATABASES = build_database_config(debug=DEBUG, base_dir=BASE_DIR)
 DB_ENGINE = (
-    "postgresql"
-    if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql"
-    else "sqlite"
+    "postgresql" if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql" else "sqlite"
 )
 
 AUTH_USER_MODEL = "accounts.User"
