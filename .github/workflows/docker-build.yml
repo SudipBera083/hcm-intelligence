@@ -141,6 +141,27 @@ jobs:
           curl -fsS http://127.0.0.1:8000/api/health/ready/ | grep -q '"database": "ok"'
           curl -fsS http://127.0.0.1:8000/api/health/ready/ | grep -q '"redis": "ok"'
 
+          # Wait for Celery worker registration (up to 20s) before checking monitoring/summary
+          for i in $(seq 1 20); do
+            if python3 -c '
+          import json, os, sys, urllib.request
+          req = urllib.request.Request(
+              "http://127.0.0.1:8000/api/v1/auth/login/",
+              data=json.dumps({"username": "demo_northstar_global_enterpr", "password": os.environ["CI_DEMO_PASSWORD"]}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          with urllib.request.urlopen(req, timeout=10) as resp:
+              token = json.loads(resp.read())["access"]
+          req2 = urllib.request.Request("http://127.0.0.1:8000/api/v1/monitoring/summary/", headers={"Authorization": f"Bearer {token}"})
+          with urllib.request.urlopen(req2, timeout=10) as resp2:
+              data = json.loads(resp2.read())
+              sys.exit(0 if data.get("active_workers", 0) >= 1 else 1)
+          '; then
+              break
+            fi
+            sleep 1
+          done
+
           # Verify JWT auth, synthetic Northstar demo API, and Celery worker registration
           TOKEN=$(python3 -c '
           import json, os, urllib.request
@@ -165,11 +186,18 @@ jobs:
                   body = resp.read().decode()
                   assert resp.status == 200 and key in body, f"Missing {key} in {url}"
                   if key == "active_workers":
-                      assert json.loads(body)["active_workers"] >= 1, "No active Celery workers"
+                      assert json.loads(body)["active_workers"] >= 1, f"No active Celery workers: {body}"
           ' "$TOKEN"
 
           # Verify graceful SIGTERM shutdown
           docker stop -t 15 hcm-ci-beat hcm-ci-worker hcm-ci-backend
+
+      - name: Print container logs on failure
+        if: failure()
+        run: |
+          docker logs hcm-ci-backend || true
+          docker logs hcm-ci-worker || true
+          docker logs hcm-ci-beat || true
 
       - name: Tear down simulation containers and network
         if: always()
