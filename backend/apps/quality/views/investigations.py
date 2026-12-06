@@ -2,6 +2,7 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 
 from apps.accounts.mixins import OrganizationScopedMixin
+from apps.accounts.permissions import IsAnalystOrAdminOrReadOnly
 
 from ..ai_service import GeminiInvestigationService, gather_investigation_evidence
 from ..models import AIInvestigation
@@ -11,6 +12,7 @@ from ..serializers import AIInvestigationSerializer
 class AIInvestigationViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     queryset = AIInvestigation.objects.select_related("requested_by").all()
     serializer_class = AIInvestigationSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     http_method_names = ["get", "post", "head", "options"]
     filterset_fields = ["target_type", "status"]
 

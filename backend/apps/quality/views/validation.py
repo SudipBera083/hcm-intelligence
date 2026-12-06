@@ -53,6 +53,7 @@ class ValidationRuleViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 class ValidationResultViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     queryset = ValidationResult.objects.select_related("rule", "data_source").all()
     serializer_class = ValidationResultSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     http_method_names = ["get", "patch", "head", "options"]
     filterset_fields = ["severity", "status", "data_source", "rule"]
     search_fields = ["employee_identifier", "error_description", "field_name"]

@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.accounts.mixins import OrganizationScopedMixin
+from apps.accounts.permissions import IsAnalystOrAdminOrReadOnly
 from apps.integrations.models import DataSource
 
 from ..models import EmployeeMatch, ReconciliationJob, ReconciliationResult
@@ -21,6 +22,7 @@ from ..services.reconciliation_engine import run_reconciliation
 class ReconciliationJobViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelViewSet):
     queryset = ReconciliationJob.objects.select_related("source_a", "source_b").all()
     serializer_class = ReconciliationJobSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     filterset_fields = ["status"]
 
     @action(detail=False, methods=["post"], url_path="run")
@@ -49,6 +51,7 @@ class ReconciliationJobViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelVi
 class ReconciliationResultViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
     queryset = ReconciliationResult.objects.select_related("job").all()
     serializer_class = ReconciliationResultSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     http_method_names = ["get", "patch", "head", "options"]
     filterset_fields = ["job", "mismatch_type", "severity", "resolution_status"]
     search_fields = ["employee_identifier", "field_name"]
@@ -59,6 +62,7 @@ class EmployeeMatchViewSet(OrganizationScopedMixin, viewsets.ModelViewSet):
 
     queryset = EmployeeMatch.objects.select_related("source_a", "source_b").all()
     serializer_class = EmployeeMatchSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = ["match_type", "review_status", "source_a", "source_b"]
     search_fields = ["employee_identifier"]

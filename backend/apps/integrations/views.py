@@ -228,6 +228,7 @@ class IntegrationExecutionViewSet(OrganizationScopedMixin, viewsets.ReadOnlyMode
 
     queryset = IntegrationExecution.objects.select_related("data_source").all()
     serializer_class = IntegrationExecutionSerializer
+    permission_classes = [IsAnalystOrAdminOrReadOnly]
     filterset_fields = ["data_source", "status"]
     ordering_fields = ["created_at", "duration_ms", "records_processed"]
 
@@ -375,6 +376,7 @@ class WebhookDeliveryViewSet(OrganizationScopedMixin, viewsets.ReadOnlyModelView
 
     queryset = WebhookDelivery.objects.select_related("endpoint").all()
     serializer_class = WebhookDeliverySerializer
+    permission_classes = [IsOrganizationAdminOrReadOnly]
     filterset_fields = ["endpoint", "event_type", "status"]
 
     @action(detail=True, methods=["post"], url_path="retry")

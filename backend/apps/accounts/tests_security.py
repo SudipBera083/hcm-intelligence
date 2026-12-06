@@ -1,15 +1,32 @@
+import os
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import Organization, User
-from apps.integrations.models import DataSource
+from apps.integrations.models import (
+    DataSource,
+    IntegrationExecution,
+    WebhookDelivery,
+    WebhookEndpoint,
+)
+from apps.quality.models import (
+    AIInvestigation,
+    EmployeeMatch,
+    ReconciliationJob,
+    ReconciliationResult,
+    ValidationResult,
+    ValidationRule,
+)
 from config.settings import build_cache_config
 
 
@@ -245,3 +262,267 @@ class CacheThrottlingAndJWTSecurityTests(APITestCase):
         )
         self.assertEqual(bad_logout.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertNotIn("invalid-secret-token", str(bad_logout.data))
+
+
+class ViewerLeastPrivilegeRBACTests(APITestCase):
+    def setUp(self):
+        self.org_a = Organization.objects.create(
+            name="Northstar Global Enterprises",
+            slug="northstar-global-enterprises",
+        )
+        self.org_b = Organization.objects.create(
+            name="Other Tenant Corp",
+            slug="other-tenant-corp",
+        )
+        self.admin_a = User.objects.create_user(
+            username="demo_northstar_global_enterpr",
+            email="admin@northstar.example.test",
+            password="AdminPassword123!",
+            organization=self.org_a,
+            role=User.Role.ADMIN,
+        )
+        self.analyst_a = User.objects.create_user(
+            username="northstar_analyst",
+            email="analyst@northstar.example.test",
+            password="AnalystPassword123!",
+            organization=self.org_a,
+            role=User.Role.ANALYST,
+        )
+        self.viewer_a = User.objects.create_user(
+            username="northstar_demo_viewer",
+            email="viewer@northstar.example.test",
+            password="ViewerPassword123!",
+            organization=self.org_a,
+            role=User.Role.VIEWER,
+        )
+        self.ds_a1 = DataSource.objects.create(
+            organization=self.org_a,
+            name="Oracle Mock A",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+        )
+        self.ds_a2 = DataSource.objects.create(
+            organization=self.org_a,
+            name="HRIS Mock A2",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+        )
+        self.ds_b = DataSource.objects.create(
+            organization=self.org_b,
+            name="Tenant B Source",
+            source_type=DataSource.SourceType.MOCK_HRIS,
+        )
+        self.rule_a = ValidationRule.objects.create(
+            organization=self.org_a,
+            rule_code="VAL_REQ_EMAIL",
+            name="Require Email",
+            category=ValidationRule.Category.COMPLETENESS,
+            severity=ValidationRule.Severity.HIGH,
+            target_field="email",
+        )
+        self.val_res_a = ValidationResult.objects.create(
+            organization=self.org_a,
+            rule=self.rule_a,
+            data_source=self.ds_a1,
+            employee_identifier="EMP-1",
+            field_name="email",
+            error_description="Missing email",
+            severity=ValidationRule.Severity.HIGH,
+        )
+        self.recon_job_a = ReconciliationJob.objects.create(
+            organization=self.org_a,
+            name="Recon A",
+            source_a=self.ds_a1,
+            source_b=self.ds_a2,
+            status=ReconciliationJob.Status.COMPLETED,
+        )
+        self.recon_res_a = ReconciliationResult.objects.create(
+            organization=self.org_a,
+            job=self.recon_job_a,
+            employee_identifier="EMP-1",
+            field_name="department",
+            mismatch_type=ReconciliationResult.MismatchType.DATE_MISMATCH,
+            severity=ValidationRule.Severity.MEDIUM,
+        )
+        self.match_a = EmployeeMatch.objects.create(
+            organization=self.org_a,
+            source_a=self.ds_a1,
+            source_b=self.ds_a2,
+            employee_identifier="EMP-1",
+            match_type=EmployeeMatch.MatchType.EXACT_ID,
+        )
+        self.inv_a = AIInvestigation.objects.create(
+            organization=self.org_a,
+            title="Viewer Test Investigation",
+            investigation_summary="Summary",
+        )
+        self.exec_a = IntegrationExecution.objects.create(
+            organization=self.org_a,
+            data_source=self.ds_a1,
+            status=IntegrationExecution.Status.FAILED,
+        )
+        self.webhook_a = WebhookEndpoint.objects.create(
+            organization=self.org_a,
+            name="Hook A",
+            url="https://hooks.example.test/a",
+        )
+        self.delivery_a = WebhookDelivery.objects.create(
+            organization=self.org_a,
+            endpoint=self.webhook_a,
+            event_type="SYNC_COMPLETED",
+            payload_json={"ok": True},
+            status=WebhookDelivery.Status.FAILED,
+        )
+
+    def test_viewer_can_read_permitted_endpoints_and_is_isolated_to_own_tenant(self):
+        self.client.force_authenticate(user=self.viewer_a)
+        for url_name, kwargs in (
+            ("dashboard-summary", {}),
+            ("demo-workflow", {}),
+            ("executive-analytics", {}),
+            ("monitoring-summary", {}),
+            ("validationrule-list", {}),
+            ("validationresult-list", {}),
+            ("reconciliationjob-list", {}),
+            ("reconciliationresult-list", {}),
+            ("employeematch-list", {}),
+            ("aiinvestigation-list", {}),
+            ("execution-list", {}),
+            ("webhookdelivery-list", {}),
+            ("slapolicy-list", {}),
+            ("report-export", {"report_type": "employees"}),
+        ):
+            res = self.client.get(reverse(url_name, kwargs=kwargs))
+            self.assertEqual(res.status_code, status.HTTP_200_OK, f"Failed GET {url_name}")
+
+        # Tenant isolation: Org B object returns 404 for Org A viewer
+        res_other = self.client.get(reverse("datasource-detail", args=[self.ds_b.id]))
+        self.assertEqual(res_other.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_viewer_receives_403_for_all_mutations_and_retries(self):
+        self.client.force_authenticate(user=self.viewer_a)
+
+        forbidden_requests = [
+            (reverse("datasource-test-connection", args=[self.ds_a1.id]), {}, "post"),
+            (reverse("datasource-sync", args=[self.ds_a1.id]), {}, "post"),
+            (reverse("validationrule-run-scan"), {}, "post"),
+            (
+                reverse("validationresult-detail", args=[self.val_res_a.id]),
+                {"status": ValidationResult.Status.RESOLVED},
+                "patch",
+            ),
+            (
+                reverse("reconciliationjob-run-job"),
+                {"source_a": str(self.ds_a1.id), "source_b": str(self.ds_a2.id)},
+                "post",
+            ),
+            (
+                reverse("reconciliationresult-detail", args=[self.recon_res_a.id]),
+                {"resolution_status": ReconciliationResult.ResolutionStatus.RESOLVED},
+                "patch",
+            ),
+            (
+                reverse("employeematch-resolve"),
+                {"source_a": str(self.ds_a1.id), "source_b": str(self.ds_a2.id)},
+                "post",
+            ),
+            (
+                reverse("employeematch-detail", args=[self.match_a.id]),
+                {"review_status": EmployeeMatch.ReviewStatus.CONFIRMED},
+                "patch",
+            ),
+            (
+                reverse("aiinvestigation-list"),
+                {"title": "Blocked Investigation"},
+                "post",
+            ),
+            (reverse("execution-retry", args=[self.exec_a.id]), {}, "post"),
+            (reverse("webhookdelivery-retry", args=[self.delivery_a.id]), {}, "post"),
+            (
+                reverse("slapolicy-list"),
+                {"data_source": str(self.ds_a1.id), "freshness_sla_hours": 12},
+                "post",
+            ),
+        ]
+
+        for url, payload, method in forbidden_requests:
+            res = getattr(self.client, method)(url, payload, format="json")
+            self.assertEqual(
+                res.status_code,
+                status.HTTP_403_FORBIDDEN,
+                f"Expected 403 for {method.upper()} {url}, got {res.status_code}",
+            )
+
+    def test_analyst_and_admin_permissions_preserved(self):
+        self.client.force_authenticate(user=self.analyst_a)
+        res_inv = self.client.post(
+            reverse("aiinvestigation-list"),
+            {"title": "Analyst Investigation"},
+            format="json",
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+
+        self.client.force_authenticate(user=self.admin_a)
+        res_hook = self.client.post(
+            reverse("webhook-list"),
+            {"name": "Admin Hook", "url": "https://hooks.example.test/admin"},
+            format="json",
+        )
+        self.assertEqual(res_hook.status_code, status.HTTP_201_CREATED)
+
+
+class ProvisionDemoViewerCommandTests(APITestCase):
+    def test_fails_safely_when_organization_missing(self):
+        with patch.dict(os.environ, {"DEMO_VIEWER_PASSWORD": "StrongViewerPassword123!"}):
+            with self.assertRaises(CommandError):
+                call_command("provision_demo_viewer")
+
+    def test_fails_safely_when_password_missing_or_short(self):
+        Organization.objects.create(
+            name="Northstar Global Enterprises",
+            slug="northstar-global-enterprises",
+        )
+        for bad_pw in ("", "short"):
+            with patch.dict(os.environ, {"DEMO_VIEWER_PASSWORD": bad_pw}):
+                with self.assertRaises(CommandError):
+                    call_command("provision_demo_viewer")
+
+    def test_idempotent_provisioning_preserves_existing_admin_and_never_prints_secret(self):
+        org = Organization.objects.create(
+            name="Northstar Global Enterprises",
+            slug="northstar-global-enterprises",
+        )
+        admin = User.objects.create_user(
+            username="demo_northstar_global_enterpr",
+            email="demo@northstar-global-enterprises.example.test",
+            password="ExistingAdminPassword123!",
+            organization=org,
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        admin_pw_hash = admin.password
+        viewer_secret = "StrongViewerPassword!987654"
+
+        out1 = StringIO()
+        with patch.dict(os.environ, {"DEMO_VIEWER_PASSWORD": viewer_secret}):
+            call_command("provision_demo_viewer", stdout=out1)
+
+        self.assertNotIn(viewer_secret, out1.getvalue())
+        viewer = User.objects.get(username="northstar_demo_viewer")
+        self.assertEqual(viewer.organization_id, org.id)
+        self.assertEqual(viewer.role, User.Role.VIEWER)
+        self.assertFalse(viewer.is_staff)
+        self.assertFalse(viewer.is_superuser)
+        self.assertTrue(viewer.is_active)
+        self.assertTrue(viewer.check_password(viewer_secret))
+
+        # Second run is idempotent and does not alter existing admin
+        out2 = StringIO()
+        with patch.dict(os.environ, {"DEMO_VIEWER_PASSWORD": viewer_secret}):
+            call_command("provision_demo_viewer", stdout=out2)
+
+        self.assertEqual(User.objects.filter(username="northstar_demo_viewer").count(), 1)
+        self.assertNotIn(viewer_secret, out2.getvalue())
+
+        admin.refresh_from_db()
+        self.assertEqual(admin.role, User.Role.ADMIN)
+        self.assertEqual(admin.password, admin_pw_hash)
+        self.assertTrue(admin.is_staff)
