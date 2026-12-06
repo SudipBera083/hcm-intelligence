@@ -5,6 +5,7 @@ import { SidebarLayout } from "./components/SidebarLayout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
+import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -91,12 +92,27 @@ function LoginRoute() {
   return <LoginPage />;
 }
 
+function HomeRoute() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <WorkspaceLoadingFallback />;
+  }
+
+  if (user) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <LandingPage />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
+      <Route path="/" element={<HomeRoute />} />
+      <Route path="/overview" element={<LandingPage />} />
       <Route path="/login" element={<LoginRoute />} />
       <Route element={<ProtectedLayout />}>
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/demo" element={<DemoCenterPage />} />
         <Route path="/data-sources" element={<DataSourcesPage />} />

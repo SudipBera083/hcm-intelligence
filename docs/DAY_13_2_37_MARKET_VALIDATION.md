@@ -1,6 +1,7 @@
-# Day 13.2.37 — Market Validation & Competitive Analysis
+# Day 13.2.37 / 13.2.38 — Market Validation & Competitive Analysis
 
-> **Evidence Discipline:** Public facts below are drawn from official vendor sites and public documentation (`aragorn.ai`, `tryfinch.com`, `merge.dev`, `workato.com`, `boomi.com`, `mulesoft.com`, `informatica.com`, `snaplogic.com`, `oracle.com`, `workday.com`). Fit, partnership, and buyer hypotheses are explicitly labeled as **Hypotheses**—no customer, partner, or employer relationships are claimed.
+> **Research Date:** `2026-12-06`  
+> **Evidence Discipline:** Public facts below are drawn from official vendor sites (`https://www.aragorn.ai`, `https://tryfinch.com`, `https://www.merge.dev`, `https://www.workato.com`, `https://boomi.com`, `https://www.mulesoft.com`, `https://www.informatica.com`, `https://www.snaplogic.com`, `https://www.oracle.com/human-capital-management/`, `https://www.workday.com`). Fit, partnership, and buyer hypotheses are explicitly labeled as **Hypotheses**—no customer, partner, or employer relationships are claimed. HCM Intelligence does **not** replace established enterprise HCM, iPaaS, or MDM platforms.
 
 ---
 
@@ -60,3 +61,16 @@
 1. **Unified API Adapter (`Finch` / `Merge` `DataSource`):** Ingest normalized HRIS/payroll feeds from a Unified API into HCM Intelligence as Source A/B for automated reconciliation.
 2. **iPaaS Webhook Trigger (`Workato` / `Aragorn AI`):** Trigger HCM Intelligence validation/reconciliation runs via webhook after batch HR syncs complete.
 3. **Consulting Cutover Accelerator:** Package the Docker Compose stack + `VAL-001`–`VAL-018` + PDF report as a repeatable pre-go-live migration audit kit for Oracle HCM implementation teams.
+
+---
+
+## 4. HCM Intelligence Capability Classification (A / B / C / D)
+
+| Area | A. Implemented | B. Partially Implemented | C. Planned | D. Market Hypothesis Requiring External Validation |
+|---|---|---|---|---|
+| **Employee-level reconciliation** | `EmployeeMatch` outcomes (`MATCHED`, `MISMATCHED`, `MISSING_IN_SOURCE_A/B`, `DUPLICATE_RECORD`) + `ReconciliationResult` field diffs. | — | Celery-queued >100k-row reconciliation jobs. | Enterprises running 2+ HR/payroll systems prefer two-tier discrepancy triage over custom scripts. |
+| **Oracle effective-dated HR data** | `Employee` + effective-dated `Assignment` schema; `OracleFusionHCMConnector` in `mock_mode=True`. | Live Oracle Fusion HCM REST client code gated by `ORACLE_HCM_ALLOW_LIVE=false`. | Live Oracle sandbox validation & HDL/OIC extract adapters. | Oracle Fusion HCM consultancies will adopt a pre-go-live reconciliation accelerator. |
+| **HR-specific validation** | `VAL-001`–`VAL-018` rules + weighted 4-pillar scoring (`Completeness`, `Validity`, `Uniqueness`, `Consistency`). | — | Async `run-scan` for >100k employees. | Standardized 18-rule scoring reduces manual OTBI/spreadsheet QA during migrations. |
+| **Cross-system identity matching** | Deterministic `identity_resolution.py` matching across `DataSource` A and B. | — | Configurable fuzzy/probabilistic matching thresholds. | Deterministic key + attribute matching covers initial Oracle/HRIS co-existence needs. |
+| **Integration failure investigation** | `gather_investigation_evidence()` + `deterministic-evidence-analyzer` fallback + secret-redacted `TaskError`. | Live Gemini synthesis code gated by `GEMINI_API_KEY=""`. | Live Gemini benchmarking & custom prompt evals. | Engineers value DB-grounded deterministic root-cause briefs over raw connector logs. |
+| **Data drift monitoring** | `DataQualitySnapshot` trends, `/analytics`, `/monitoring`, SLA tracking, and Beat `SyncSchedule`. | — | Webhook/Slack anomaly alerting & APM telemetry. | Continuous post-sync drift monitoring complements iPaaS (`Workato`) and Unified APIs (`Finch`, `Merge`). |

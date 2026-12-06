@@ -200,6 +200,9 @@ npm run build
 - [Roadmap & Known Limitations](docs/ROADMAP.md)
 
 ### Product, Market & Career Positioning
+- [Founder Showcase (3-Min Overview)](docs/FOUNDER_SHOWCASE.md)
+- [Visual Product Showcase](docs/PRODUCT_VISUAL_SHOWCASE.md)
+- [Founder Introduction](docs/FOUNDER_INTRODUCTION.md)
 - [Founder Brief](docs/FOUNDER_BRIEF.md)
 - [Technical Portfolio Case Study](docs/TECHNICAL_PORTFOLIO_CASE_STUDY.md)
 - [Product Positioning](docs/PRODUCT_POSITIONING.md)

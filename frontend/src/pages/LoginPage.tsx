@@ -171,6 +171,14 @@ export function LoginPage() {
             </button>
           )}
         </div>
+        <div className="mt-4 text-center">
+          <a
+            href="/overview"
+            className="text-xs font-medium text-slate-500 hover:text-indigo-600 hover:underline dark:text-slate-400 dark:hover:text-indigo-400"
+          >
+            View Product Overview &amp; Architecture &rarr;
+          </a>
+        </div>
       </div>
     </div>
   );

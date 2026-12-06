@@ -1,6 +1,8 @@
 # HCM Intelligence — Competitive Landscape
 
-This analysis distinguishes **HR Systems of Record**, **Enterprise iPaaS / Integration Infrastructure**, **Unified HR APIs**, **Enterprise MDM / Data Quality**, and **Adjacent People-Ops Operating Systems**.
+> **Research Date:** `2026-12-06`
+
+This analysis distinguishes **HR Systems of Record**, **Enterprise iPaaS / Integration Infrastructure**, **Unified HR APIs**, **Enterprise MDM / Data Quality**, and **Adjacent People-Ops Operating Systems**. HCM Intelligence is positioned as a complementary HR data quality and reconciliation control plane—not a replacement for these established platforms.
 
 ---
 
